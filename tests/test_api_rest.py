@@ -13,6 +13,8 @@ from custom_components.carlinko.managers.api_client import ApiClient
 def _api_client() -> ApiClient:
     store = MagicMock()
     store.data = {"token": "tok"}
+    store.get_user_id = MagicMock(return_value="12345")
+    store.get_prefers_plain_control = MagicMock(return_value=False)
     client = ApiClient("user@example.com", "secret", "sea", store, MagicMock())
     client.token = "tok"
     client.sign_key = b"mYj3fzMpn77bir66"
@@ -86,21 +88,22 @@ async def test_send_control_uses_per_vehicle_sn_only() -> None:
     client = _api_client()
     client.store.get_vehicle_meta = MagicMock(
         side_effect=lambda vid: {
-            "v1": {"device_sn": "sn-1"},
-            "v2": {"device_sn": "sn-2"},
+            "v1": {"device_sn": "sn-1", "vin": "TESTVIN0000000001"},
+            "v2": {"device_sn": "sn-2", "vin": "TESTVIN0000000002"},
         }.get(vid, {})
     )
     client._veh_by_id = {
         "v1": {"vehicleId": "v1", "deviceId": "sn-1"},
         "v2": {"vehicleId": "v2", "deviceId": "sn-2"},
     }
-    _mock_post(client, {"code": "0000"})
+    _mock_post(client, {"code": "0000", "data": "sn-2__74010000"})
 
     await client.send_control("740100", vehicle_id="v2")
     body = client.session.post.call_args.kwargs["data"]
     payload = json.loads(body)
     assert payload["vehicleId"] == "v2"
     assert payload["deviceSn"] == "sn-2"
+    assert payload["data"].startswith("66")
     assert "timestamp" in payload
     headers = client.session.post.call_args.kwargs["headers"]
     assert headers["version"] == "1.12.0"
@@ -237,7 +240,8 @@ async def test_send_control_missing_sn_skips() -> None:
     client.store.get_vehicle_meta = MagicMock(return_value={})
     client._veh_by_id = {}
     result = await client.send_control("740100", vehicle_id="missing")
-    assert result["code"] == "-1"
+    assert result.cloud_code == "-1"
+    assert result.accepted is False
     assert client.session.post.call_count == 0
 
 
@@ -280,8 +284,8 @@ async def test_query_log_records_locate_not_remote_control() -> None:
     client = _api_client()
     client.store.get_vehicle_meta = MagicMock(
         side_effect=lambda vid: {
-            "v1": {"device_sn": "sn-1"},
-            "v2": {"device_sn": "sn-2"},
+            "v1": {"device_sn": "sn-1", "vin": "TESTVIN0000000001"},
+            "v2": {"device_sn": "sn-2", "vin": "TESTVIN0000000002"},
         }.get(vid, {})
     )
     _mock_post(client, {"code": "0000", "msg": "ok", "data": {"lat": 1.0}})

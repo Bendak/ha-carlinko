@@ -32,6 +32,7 @@ from carlinko.common.helpers import partial_id
 from carlinko.managers.api_client import ApiClient, meta_from_api_row, vehicle_id_of
 from carlinko.managers.store import CarlinkoStore
 from carlinko.managers.ws_client import WsClient
+from carlinko.models.control_reply import ControlReply
 from carlinko.models.entity_specs import ENTITY_SPECS, get_entity_specs
 from carlinko.models.entity_values import EntityValueResolver
 from carlinko.models.vehicle_state import VehicleState
@@ -284,7 +285,9 @@ def _confirm_seat_on(
     return key
 
 
-def _opcode_ok(result: dict[str, Any] | None) -> bool:
+def _opcode_ok(result: ControlReply | dict[str, Any] | None) -> bool:
+    if isinstance(result, ControlReply):
+        return result.accepted
     code = str((result or {}).get("code") or "")
     return code in (OK_CODE, "0")
 
@@ -498,9 +501,11 @@ async def async_locate(vehicle_id: str | None = None) -> int:
 
 async def _send_opcode(
     api: ApiClient, vehicle_id: str, opcode: str
-) -> dict[str, Any] | None:
+) -> ControlReply | dict[str, Any] | None:
     result = await api.send_control(opcode, vehicle_id=vehicle_id)
-    return result if isinstance(result, dict) else None
+    if isinstance(result, (ControlReply, dict)):
+        return result
+    return None
 
 
 async def async_run_seat_test(

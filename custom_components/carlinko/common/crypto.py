@@ -1,25 +1,19 @@
-"""CarLinko remote-control payload crypto and T-Box verdict parsing.
+"""CarLinko remote-control payload encryption (AES-128-ECB).
 
-Ported from GodrezJr2/openlinko (issues #18 and #26).
 Keep HA-free — no homeassistant imports.
 
-T-Box firmware (>= 2.3.1_051A01R, ~Nov 2026) rejects plain 74xxyy control
-commands with a bare "<deviceSn>__7404". The official app (v1.14.10) encrypts
-74xx actuation commands with AES-128-ECB:
+Wire frame format (CarLinko app v1.14.10):
 
   frame      = bytes.fromhex(opcode) + VIN.ascii + userId.ascii
                (zero-padded to a 16-byte multiple — NOT PKCS7)
   randomHex  = 8 random bytes as 16 lowercase hex chars (per command)
   key        = bytes.fromhex("A0F47CB6677BE6A3" + randomHex)
   data field = "66" + randomHex + hex(AES-128-ECB(key).encrypt(frame))
-
-Init commands (2301, 24, 77) remain unencrypted.
 """
 
 from __future__ import annotations
 
 import os
-from typing import Any
 
 # ---- Pure-Python AES-128 (encrypt only, ECB) --------------------------------
 
@@ -141,23 +135,20 @@ def encrypt_ecb(key: bytes, data: bytes) -> bytes:
     )
 
 
-# ---- CarLinko payload & verdict helpers -------------------------------------
+# Self-test AES-128 core against FIPS-197 Appendix B test vector at import time.
+_tv = encrypt_ecb(
+    bytes.fromhex("000102030405060708090a0b0c0d0e0f"),
+    bytes.fromhex("00112233445566778899aabbccddeeff"),
+)
+if _tv.hex() != "69c4e0d86a7b0430d8cdb78070b4c55a":
+    raise RuntimeError(f"AES-128 self-test failed: {_tv.hex()}")
+
+
+# ---- Control payload builder ------------------------------------------------
 
 _FIXED_KEY_HEX = "A0F47CB6677BE6A3"
-
-# T-Box A/C refusal codes (from CarLinko app module_en.json)
-AC_REFUSALS: dict[str, str] = {
-    "2A": "Vehicle in motion",
-    "93": "Vehicle not in remote mode",
-    "23": "Vehicle is started",
-    "94": "High-voltage fault",
-    "95": "Battery too low",
-    "96": "Key detected inside the car",
-    "22": "A door is unlocked",
-    "99": "T-Box authentication failed",
-    "9A": "Not in P",
-    "9B": "Hazard lights are on",
-}
+_PAYLOAD_PREFIX = "66"
+_NONCE_LEN = 8
 
 
 def build_control_payload(
@@ -166,71 +157,43 @@ def build_control_payload(
     user_id: str,
     rand: bytes | None = None,
 ) -> str:
-    """Build the AES-128-ECB encrypted 'data' field for POST /user/vehicle/remoteControl."""
-    frame = (
-        bytes.fromhex(opcode) + str(vin).encode("ascii") + str(user_id).encode("ascii")
-    )
+    """Build the AES-128-ECB wire payload for a remote-control command.
+
+    Raises ValueError on empty or invalid inputs.
+    """
+    op_str = str(opcode or "").strip()
+    vin_str = str(vin or "").strip()
+    uid_str = str(user_id or "").strip()
+    if not op_str:
+        raise ValueError("opcode is required")
+    if not vin_str:
+        raise ValueError("vin is required")
+    if not uid_str:
+        raise ValueError("user_id is required")
+
+    try:
+        op_bytes = bytes.fromhex(op_str)
+    except ValueError as err:
+        raise ValueError(f"invalid hex opcode: {op_str!r}") from err
+
+    try:
+        vin_bytes = vin_str.encode("ascii")
+        uid_bytes = uid_str.encode("ascii")
+    except UnicodeEncodeError as err:
+        raise ValueError("vin and user_id must be ASCII") from err
+
+    if rand is not None:
+        if not isinstance(rand, (bytes, bytearray)) or len(rand) != _NONCE_LEN:
+            raise ValueError(f"nonce must be {_NONCE_LEN} bytes")
+        nonce = bytes(rand)
+    else:
+        nonce = os.urandom(_NONCE_LEN)
+
+    frame = op_bytes + vin_bytes + uid_bytes
     pad = (-len(frame)) % 16
     frame += b"\x00" * pad
-    rb = rand if rand is not None else os.urandom(8)
-    rh = rb.hex()
-    key = bytes.fromhex(_FIXED_KEY_HEX + rh)
+
+    nonce_hex = nonce.hex()
+    key = bytes.fromhex(_FIXED_KEY_HEX + nonce_hex)
     ct = encrypt_ecb(key, frame)
-    return "66" + rh + ct.hex()
-
-
-def is_frame_rejected(opcode: str, response: dict[str, Any]) -> bool:
-    """True only when the T-Box rejected the frame format itself (e.g. '__7404').
-
-    Nothing was actuated when this returns True, so falling back to the alternate
-    encoding mode cannot double-trigger a command.
-    """
-    code = str(response.get("code") or "")
-    if code not in ("0000", "0") or not str(opcode).upper().startswith("74"):
-        return False
-    tail = str(response.get("data") or "").split("__")[-1].upper()
-    return tail.startswith("74") and len(tail) == 4
-
-
-def control_verdict(opcode: str, data: Any) -> tuple[bool, str | None, str | None]:
-    """Parse T-Box reply '<deviceSn>__74<CMD><STATE><RESULT>' into (accepted, code, reason)."""
-    op = str(opcode or "").upper()
-    tail = str(data or "").split("__")[-1].upper()
-
-    # Bare 2-byte "74RR" reply (e.g. "7404"): T-Box rejected the command frame itself.
-    if (
-        op.startswith("74")
-        and len(op) == 6
-        and tail.startswith("74")
-        and len(tail) == 4
-    ):
-        return False, tail[2:4], f"Car control system error (0x{tail[2:4]})"
-
-    if (
-        not op.startswith("74")
-        or len(op) != 6
-        or not tail.startswith(op)
-        or len(tail) < 8
-    ):
-        return True, None, None
-
-    res = tail[6:8]
-    if res == "00":
-        return True, res, None
-    if res == "44":
-        return (
-            False,
-            res,
-            "No operation permission (0x44): session stale or account not authorised on T-Box",
-        )
-    reason = AC_REFUSALS.get(res) if op[2:4] == "10" else None
-    return False, res, reason or f"Car refused (code 0x{res})"
-
-
-# Self-test AES-128 core against FIPS-197 Appendix B test vector at import time.
-_tv = encrypt_ecb(
-    bytes.fromhex("000102030405060708090a0b0c0d0e0f"),
-    bytes.fromhex("00112233445566778899aabbccddeeff"),
-)
-if _tv.hex() != "69c4e0d86a7b0430d8cdb78070b4c55a":
-    raise RuntimeError(f"AES-128 self-test failed: {_tv.hex()}")
+    return _PAYLOAD_PREFIX + nonce_hex + ct.hex()

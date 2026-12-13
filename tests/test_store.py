@@ -116,6 +116,26 @@ def test_cost_config_amounts() -> None:
             os.unlink(path)
 
 
+def test_user_id_and_prefers_plain_control_accessors() -> None:
+    path = tempfile.mktemp(suffix=".json")
+    try:
+        store = CarlinkoStore(path=path)
+        assert store.get_user_id() == ""
+        assert store.get_prefers_plain_control() is False
+
+        store.set_user_id("12345")
+        store.set_prefers_plain_control(True)
+        assert store.get_user_id() == "12345"
+        assert store.get_prefers_plain_control() is True
+
+        reloaded = CarlinkoStore(path=path)
+        assert reloaded.get_user_id() == "12345"
+        assert reloaded.get_prefers_plain_control() is True
+    finally:
+        if os.path.isfile(path):
+            os.unlink(path)
+
+
 @pytest.mark.asyncio
 async def test_async_remove_file_store() -> None:
     path = tempfile.mktemp(suffix=".json")

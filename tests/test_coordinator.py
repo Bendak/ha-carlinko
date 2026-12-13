@@ -21,6 +21,7 @@ from custom_components.carlinko.managers.coordinator import (
     VehicleRuntime,
 )
 from custom_components.carlinko.managers.store import CarlinkoStore, ha_storage_key
+from custom_components.carlinko.models.control_reply import ControlReply
 from custom_components.carlinko.models.exceptions import AuthError
 from custom_components.carlinko.models.vehicle_state import VehicleState
 from custom_components.carlinko.services import (
@@ -288,12 +289,17 @@ async def test_async_send_control_tbox_refusal_raises(hass: HomeAssistant) -> No
         coordinator.api,
         "send_control",
         new_callable=AsyncMock,
-        return_value={
-            "code": "0000",
-            "data": "s1__74010044",
-            "mode": "encrypted-relogin-retry",
-            "relogin_retried": True,
-        },
+        return_value=ControlReply(
+            opcode="740100",
+            cloud_code="0000",
+            mode="encrypted-relogin-retry",
+            result_code="44",
+            accepted=False,
+            permission_denied=True,
+            encoding_understood=True,
+            relogin_retried=True,
+            reason="No operation permission (0x44)",
+        ),
     ):
         with pytest.raises(HomeAssistantError):
             await coordinator.async_send_control("740100", vehicle_id="v1")
