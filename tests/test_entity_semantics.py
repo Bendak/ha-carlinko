@@ -249,5 +249,51 @@ async def test_climate_target_temp_from_caps() -> None:
     assert climate.max_temp == 30.0
     await climate.async_set_temperature(temperature=23)
     coordinator.async_send_control.assert_awaited_once_with(
-        "741117", vehicle_id="veh-1"
+        "7411AE", vehicle_id="veh-1"
     )
+
+
+@pytest.mark.asyncio
+async def test_climate_target_temp_half_degree_caps() -> None:
+    coordinator = MagicMock()
+    coordinator.store.get_vehicle_meta.return_value = {
+        "plate": "P",
+        "model": "M",
+        "vin": "V",
+    }
+    coordinator.caps_for.return_value = {
+        "ac": {"temp": True, "min": 15.5, "max": 30.5, "step": 0.5}
+    }
+    coordinator.vehicle_data.return_value = {
+        "vehicle": {"plate": "P", "model": "M"},
+        "ac_on": True,
+        "ac_temp": 49,
+        "ac_temp_calculated": 24.5,
+    }
+    coordinator.async_send_control = AsyncMock()
+
+    climate = CarlinkoClimate(coordinator, _spec("climate"), "veh-1")
+    assert climate.target_temperature == 24.5
+    assert climate.min_temp == 15.5
+    assert climate.max_temp == 30.5
+    assert climate.target_temperature_step == 0.5
+
+    await climate.async_set_temperature(temperature=22.0)
+    coordinator.async_send_control.assert_awaited_with("7411AC", vehicle_id="veh-1")
+
+    await climate.async_set_temperature(temperature=24.5)
+    coordinator.async_send_control.assert_awaited_with("7411B1", vehicle_id="veh-1")
+
+    await climate.async_set_temperature(temperature=14.0)
+    coordinator.async_send_control.assert_awaited_with("74119F", vehicle_id="veh-1")
+
+    await climate.async_set_temperature(temperature=32.0)
+    coordinator.async_send_control.assert_awaited_with("7411BD", vehicle_id="veh-1")
+
+    coordinator.vehicle_data.return_value = {
+        "vehicle": {"plate": "P", "model": "M"},
+        "ac_on": False,
+        "ac_temp": 255,
+        "ac_temp_calculated": None,
+    }
+    assert climate.target_temperature is None

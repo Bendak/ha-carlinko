@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- Encode A/C target temperature (`7411`) using the app's half-degree format (`0x80 + 2 × °C`, supporting 0.5 °C steps and `15.5–30.5 °C` caps) and decode half-degree status byte 24 (`(b24 & 0x7F) / 2`) while preserving raw `16–30 °C` decoding
+
 ## [0.1.12] - 2026-09-07
 
 ### Added

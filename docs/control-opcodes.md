@@ -17,7 +17,7 @@ Verify by calling `ApiClient.send_control(hex)` from `engine/` (`python entrypoi
 ## Format
 
 ```
-74 <CMD> <STATE>        (6 hex chars; temp set is 7411 + °C byte)
+74 <CMD> <STATE>        (6 hex chars; temp set is 7411 + (0x80 + 2 * °C) byte, e.g. 22.0 °C = 7411AC)
   74      = control-command prefix
   <CMD>   = command id
   <STATE> = 00 off/close · 01 on/open · 02/03 extra mode/level
@@ -42,7 +42,7 @@ Init handshake (no actuation): `2301`, `24`, `77` — send `77` before an actuat
 |    10 | sunroof open                        | `740F01`                     | blutter            |
 |    11 | engine on                           | `740700`                     | blutter            |
 |    12 | engine off                          | `740800`                     | blutter            |
-|    13 | temp set                            | `7411` + °C byte             | blutter            |
+|    13 | temp set                            | `7411` + `0x80 + 2 × °C`     | **live**           |
 |    14 | A/C on                              | `741001`                     | **live**           |
 |    15 | A/C off                             | `741000`                     | **live**           |
 | 16–17 | quick heat on/off                   | `741F01` / `741F00`          | blutter            |
