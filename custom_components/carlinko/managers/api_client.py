@@ -818,7 +818,7 @@ class ApiClient:
             timeout = 20
 
         post_timeout = aiohttp.ClientTimeout(total=timeout + 8)
-        prefers_plain = self.store.get_prefers_plain_control()
+        prefers_plain = self.store.get_prefers_plain_control(vid)
         modes, payloads, vin, uid, prep_err = await self._prepare_control_send(
             normalized, vid, prefers_plain
         )
@@ -848,7 +848,7 @@ class ApiClient:
             and reply.encoding_understood
             and prefers_plain != (active_mode == "plain")
         ):
-            self.store.set_prefers_plain_control(active_mode == "plain")
+            self.store.set_prefers_plain_control(vid, active_mode == "plain")
 
         # 3. On permission_denied, re-login once and resend the same mode (never fallback).
         if reply.permission_denied:

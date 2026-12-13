@@ -21,7 +21,7 @@ class _FakeStore:
     def __init__(self, data: dict) -> None:
         self.data = dict(data)
         self.set_user_id_calls: list[str] = []
-        self.set_prefers_plain_calls: list[bool] = []
+        self.set_prefers_plain_calls: list[tuple[str, bool]] = []
 
     def load(self) -> dict:
         return self.data
@@ -39,14 +39,18 @@ class _FakeStore:
         self.set_user_id_calls.append(uid)
         return self.data
 
-    def get_prefers_plain_control(self) -> bool:
-        return bool(self.data.get("control_plain"))
+    def get_prefers_plain_control(self, vehicle_id: str) -> bool:
+        return bool(self.get_vehicle_meta(vehicle_id).get("control_plain"))
 
-    def set_prefers_plain_control(self, prefers_plain: bool) -> dict:
+    def set_prefers_plain_control(self, vehicle_id: str, prefers_plain: bool) -> dict:
+        vid = str(vehicle_id)
         flag = bool(prefers_plain)
-        self.data["control_plain"] = flag
-        self.set_prefers_plain_calls.append(flag)
-        return self.data
+        vehicles = self.data.setdefault("vehicles", {})
+        meta = dict(vehicles.get(vid) or {"vehicle_id": vid})
+        meta["control_plain"] = flag
+        vehicles[vid] = meta
+        self.set_prefers_plain_calls.append((vid, flag))
+        return meta
 
     def get_vehicles(self) -> dict:
         return dict(self.data.get("vehicles") or {})
@@ -260,8 +264,56 @@ async def test_send_control_encoding_mismatch_falls_back_to_other_mode() -> None
     assert sent_data[1] == "740100"
     assert reply.accepted is True
     assert reply.mode == "plain-fallback"
-    assert store.get_prefers_plain_control() is True
-    assert store.set_prefers_plain_calls == [True]
+    assert store.get_prefers_plain_control("v1") is True
+    assert store.set_prefers_plain_calls == [("v1", True)]
+
+
+@pytest.mark.asyncio
+async def test_send_control_plain_preference_is_per_vehicle() -> None:
+    client, store = _make_client(
+        {
+            "token": "tok-1",
+            "user_id": SYNTHETIC_UID,
+            "vehicles": {
+                "v1": {
+                    "vehicle_id": "v1",
+                    "device_sn": "TESTSN0000000001",
+                    "vin": "TESTVIN0000000001",
+                },
+                "v2": {
+                    "vehicle_id": "v2",
+                    "device_sn": "TESTSN0000000002",
+                    "vin": "TESTVIN0000000002",
+                },
+            },
+        }
+    )
+    sent: list[tuple[str, str]] = []
+
+    async def fake_post(_path: str, body: dict, **_kwargs) -> dict:
+        vid = body["vehicleId"]
+        data = body["data"]
+        sent.append((vid, data))
+        if vid == "v1" and data.startswith("66"):
+            return {"code": "0000", "data": "TESTSN0000000001__7404"}
+        return {"code": "0000", "data": f"{body['deviceSn']}__74010000"}
+
+    client._post = fake_post  # type: ignore[method-assign]
+
+    r1 = await client.send_control("740100", vehicle_id="v1")
+    assert r1.accepted is True
+    assert r1.mode == "plain-fallback"
+    assert store.get_prefers_plain_control("v1") is True
+    assert store.get_prefers_plain_control("v2") is False
+    assert "control_plain" not in store.data
+
+    r2 = await client.send_control("740100", vehicle_id="v2")
+    assert r2.accepted is True
+    assert r2.mode == "encrypted"
+    v2_posts = [data for vid, data in sent if vid == "v2"]
+    assert len(v2_posts) == 1
+    assert v2_posts[0].startswith("66")
+    assert store.get_prefers_plain_control("v2") is False
 
 
 @pytest.mark.asyncio
@@ -270,12 +322,12 @@ async def test_send_control_cloud_error_does_not_flip_plain_preference() -> None
         {
             "token": "tok-1",
             "user_id": SYNTHETIC_UID,
-            "control_plain": True,
             "vehicles": {
                 "v1": {
                     "vehicle_id": "v1",
                     "device_sn": SYNTHETIC_SN,
                     "vin": SYNTHETIC_VIN,
+                    "control_plain": True,
                 }
             },
         }
@@ -288,7 +340,7 @@ async def test_send_control_cloud_error_does_not_flip_plain_preference() -> None
 
     reply = await client.send_control("740100", vehicle_id="v1")
     assert reply.accepted is False
-    assert store.get_prefers_plain_control() is True
+    assert store.get_prefers_plain_control("v1") is True
     assert store.set_prefers_plain_calls == []
 
 
