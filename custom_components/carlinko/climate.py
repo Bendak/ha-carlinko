@@ -22,6 +22,8 @@ PARALLEL_UPDATES = 1
 _DEFAULT_MIN_TEMP = 16.0
 _DEFAULT_MAX_TEMP = 30.0
 _DEFAULT_TEMP_STEP = 1.0
+_TEMP_SET_PREFIX = "7411"
+_TEMP_HALF_DEG_OFFSET = 0x80
 
 
 async def async_setup_entry(
@@ -85,8 +87,9 @@ class CarlinkoClimate(CarlinkoEntity, ClimateEntity):
         if not self._ac_temp_supported:
             return None
         state = self.coordinator.vehicle_data(self.vehicle_id)
-        raw = state.get("ac_temp_calculated")
-        if raw is None:
+        if "ac_temp_calculated" in state:
+            raw = state.get("ac_temp_calculated")
+        else:
             raw = state.get("ac_temp")
         if raw is None:
             return None
@@ -121,9 +124,10 @@ class CarlinkoClimate(CarlinkoEntity, ClimateEntity):
         if temp is None:
             return
         try:
-            celsius = int(round(float(temp)))
+            celsius = round(float(temp) * 2) / 2
         except (TypeError, ValueError):
             return
-        celsius = max(int(self.min_temp), min(int(self.max_temp), celsius))
-        opcode = f"7411{celsius:02X}"
+        celsius = max(self.min_temp, min(self.max_temp, celsius))
+        temp_byte = _TEMP_HALF_DEG_OFFSET + int(round(celsius * 2))
+        opcode = f"{_TEMP_SET_PREFIX}{temp_byte:02X}"
         await self.coordinator.async_send_control(opcode, vehicle_id=self.vehicle_id)

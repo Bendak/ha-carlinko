@@ -4,6 +4,12 @@ from __future__ import annotations
 
 from ..common.consts import BLOB, BLOB_FIELDS
 
+_RAW_TEMP_MIN = 16
+_RAW_TEMP_MAX = 30
+_HALF_TEMP_MASK = 0x7F
+_HALF_TEMP_MIN = 15.5
+_HALF_TEMP_MAX = 30.5
+
 
 class BlobFields:
     """Extract BLOB_FIELDS into new_data for one status blob."""
@@ -71,7 +77,12 @@ class BlobFields:
 
     @staticmethod
     def calc_ac_temp(v):
-        return v if 16 <= v <= 30 else None
+        if _RAW_TEMP_MIN <= v <= _RAW_TEMP_MAX:
+            return float(v)
+        half = (v & _HALF_TEMP_MASK) / 2
+        if _HALF_TEMP_MIN <= half <= _HALF_TEMP_MAX:
+            return half
+        return None
 
     def apply(self, fields=BLOB_FIELDS):
         """Filter by len(blob) vs BlobSection, then extract + optional calc."""

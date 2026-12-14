@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Encrypt `74xxxx` remote-control payloads with AES-128-ECB (`66` + nonce + ciphertext of zero-padded opcode, VIN, and CarLinko user id) for updated T-Box firmware, parse T-Box replies into structured verdicts, fall back automatically on `__7404` encoding mismatch, and refresh the session once on `0x44` permission refusal
+- Encode A/C target temperature (`7411`) using the app's half-degree format (`0x80 + 2 × °C`, supporting 0.5 °C steps and `15.5–30.5 °C` caps) and decode half-degree status byte 24 (`(b24 & 0x7F) / 2`) while preserving raw `16–30 °C` decoding
 
 ## [0.1.12] - 2026-09-07
 
