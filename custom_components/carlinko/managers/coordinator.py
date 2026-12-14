@@ -63,6 +63,7 @@ from ..common.helpers import (
 )
 from ..managers.api_client import ApiClient, meta_from_api_row, vehicle_id_of
 from ..managers.ws_client import WsClient
+from ..models.control_reply import ControlReply
 from ..models.entity_specs import get_entity_specs
 from ..models.exceptions import AuthError
 from ..models.vehicle_images import IMAGE_ANGLES
@@ -1202,7 +1203,7 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         timeout: int = 20,
         *,
         vehicle_id: str,
-    ) -> dict:
+    ) -> ControlReply:
         vid = str(vehicle_id or "").strip()
         if not vid:
             raise HomeAssistantError(
@@ -1221,7 +1222,7 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         _LOGGER.debug(f"async_send_control opcode={opcode} vehicle={partial_id(vid)}")
         try:
-            result = await self.api.send_control(
+            reply = await self.api.send_control(
                 opcode, timeout=timeout, vehicle_id=vid, device_sn=dsn
             )
         except Exception as err:
@@ -1236,32 +1237,32 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_key="control_failed",
                 translation_placeholders={"error": str(err)},
             ) from err
-        code = str(result.get("code") or "")
-        if code in STALE_TOKEN_CODES:
+        if reply.cloud_code in STALE_TOKEN_CODES:
             _LOGGER.warning(
-                f"remote control stale token vehicle={partial_id(vid)} code={code}"
+                f"remote control stale token vehicle={partial_id(vid)} "
+                f"code={reply.cloud_code}"
             )
             await self._async_handle_auth_failure(
-                AuthError(f"token stale (code={code})"), source="control"
+                AuthError(f"token stale (code={reply.cloud_code})"), source="control"
             )
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
                 translation_key="auth_failed",
             )
-        if code and code not in (OK_CODE, "0"):
+        if not reply.accepted:
             _LOGGER.warning(
                 f"remote control failed vehicle={partial_id(vid)} opcode={opcode} "
-                f"code={code} msg={result.get('msg')}"
+                f"mode={reply.mode} code={reply.cloud_code} reason={reply.reason}"
             )
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
                 translation_key="control_failed",
                 translation_placeholders={
-                    "error": f"code={code} msg={result.get('msg')}"
+                    "error": reply.reason or f"code={reply.cloud_code}"
                 },
             )
         _LOGGER.debug("async_send_control result ok")
-        return result
+        return reply
 
     async def async_stop(self) -> None:
         ws_count = sum(1 for rt in self._vehicles.values() if rt.ws_task)

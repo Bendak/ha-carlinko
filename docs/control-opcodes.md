@@ -23,7 +23,26 @@ Verify by calling `ApiClient.send_control(hex)` from `engine/` (`python entrypoi
   <STATE> = 00 off/close · 01 on/open · 02/03 extra mode/level
 ```
 
-Init handshake (no actuation): `2301`, `24`, `77` — send `77` before an actuation (not yet automated in `ApiClient.send_control`).
+Init handshake (no actuation): `2301`, `24`, `77` — sent plaintext (not yet automated in `ApiClient.send_control`).
+
+### Encrypted request body (`74` actuation commands)
+
+Current T-Box firmware rejects plaintext `74` actuation commands. For `74` commands, the `POST /user/vehicle/remoteControl` `data` field is AES-128-ECB encrypted:
+
+```
+frame = bytes.fromhex(opcode) + VIN(ascii) + userId(ascii)   # zero-padded to a 16-byte multiple
+key   = bytes.fromhex("A0F47CB6677BE6A3" + nonceHex)         # nonceHex = 8 random bytes (16 hex chars)
+data  = "66" + nonceHex + AES_128_ECB(key, frame).hex()
+```
+
+### T-Box reply format
+
+Even when the cloud returns `code == "0000"`, the T-Box verdict is returned in `data` as `<deviceSn>__<tail>`:
+
+```
+<deviceSn>__<OPCODE><RESULT>   # full verdict: 00 = accepted, 44 = no operation permission, other = refusal (e.g. 2A = vehicle in motion)
+<deviceSn>__74<RESULT>         # bare 2-byte frame/encoding rejection (e.g. __7404 when plaintext/encrypted mode mismatches firmware)
+```
 
 ## Jump-table index → action → opcode
 

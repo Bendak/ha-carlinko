@@ -116,6 +116,46 @@ def test_cost_config_amounts() -> None:
             os.unlink(path)
 
 
+def test_user_id_and_prefers_plain_control_accessors() -> None:
+    path = tempfile.mktemp(suffix=".json")
+    try:
+        store = CarlinkoStore(path=path)
+        store.set_vehicles(
+            {
+                "v1": {"device_sn": "s1", "plate": "AAA", "model": "J5", "vin": "VIN1"},
+                "v2": {"device_sn": "s2", "plate": "BBB", "model": "J7", "vin": "VIN2"},
+            }
+        )
+        assert store.get_user_id() == ""
+        assert store.get_prefers_plain_control("v1") is False
+        assert store.get_prefers_plain_control("v2") is False
+
+        store.set_user_id("12345")
+        store.set_prefers_plain_control("v1", True)
+        assert store.get_user_id() == "12345"
+        assert store.get_prefers_plain_control("v1") is True
+        assert store.get_prefers_plain_control("v2") is False
+        assert "control_plain" not in store.data
+
+        # Fleet refresh preserves per-vehicle control_plain via PRESERVED_VEHICLE_META_KEYS.
+        store.set_vehicles(
+            {
+                "v1": {"device_sn": "s1", "plate": "AAA", "model": "J5", "vin": "VIN1"},
+                "v2": {"device_sn": "s2", "plate": "BBB", "model": "J7", "vin": "VIN2"},
+            }
+        )
+        assert store.get_prefers_plain_control("v1") is True
+        assert store.get_prefers_plain_control("v2") is False
+
+        reloaded = CarlinkoStore(path=path)
+        assert reloaded.get_user_id() == "12345"
+        assert reloaded.get_prefers_plain_control("v1") is True
+        assert reloaded.get_prefers_plain_control("v2") is False
+    finally:
+        if os.path.isfile(path):
+            os.unlink(path)
+
+
 @pytest.mark.asyncio
 async def test_async_remove_file_store() -> None:
     path = tempfile.mktemp(suffix=".json")

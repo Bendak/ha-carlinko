@@ -113,8 +113,10 @@ REST_META_KEYS = (
     "firmware_offered_version",
     "firmware_upgrading",
 )
+# Per-vehicle control encoding preference preserved across fleet sync.
+CONTROL_META_KEYS = ("control_plain",)
 # Union used by store.set_vehicles when merging prior meta.
-PRESERVED_VEHICLE_META_KEYS = LOCATION_META_KEYS + REST_META_KEYS
+PRESERVED_VEHICLE_META_KEYS = LOCATION_META_KEYS + REST_META_KEYS + CONTROL_META_KEYS
 DEFAULT_PORT = 8088
 
 # Static device/app fields for POST /user/login (account/password/dateTime filled at call time).

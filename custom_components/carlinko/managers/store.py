@@ -171,6 +171,21 @@ class CarlinkoStore:
         self.data["token"] = token or ""
         return self.save()
 
+    def get_user_id(self) -> str:
+        return str(self.data.get("user_id") or "").strip()
+
+    def set_user_id(self, user_id: str | None) -> dict[str, Any]:
+        self.data["user_id"] = str(user_id or "").strip()
+        return self.save()
+
+    def get_prefers_plain_control(self, vehicle_id: str) -> bool:
+        return bool(self.get_vehicle_meta(vehicle_id).get("control_plain"))
+
+    def set_prefers_plain_control(
+        self, vehicle_id: str, prefers_plain: bool
+    ) -> dict[str, Any]:
+        return self.update_vehicle_meta(vehicle_id, control_plain=bool(prefers_plain))
+
     def get_cost_config(self) -> dict[str, Any]:
         c = self.data
         raw_tariff = c.get("tariff")

@@ -11,6 +11,7 @@ import pytest
 _REPO = Path(__file__).resolve().parents[1]
 _ENGINE = _REPO / "engine"
 _HA_FREE_MODULES = (
+    "carlinko.models.control_reply",
     "carlinko.models.entity_specs",
     "carlinko.models.entity_values",
     "carlinko.models.vehicle_state",
@@ -20,6 +21,7 @@ _HA_FREE_MODULES = (
     "carlinko.managers.ws_client",
     "carlinko.managers.store",
     "carlinko.common.consts",
+    "carlinko.common.crypto",
 )
 
 
