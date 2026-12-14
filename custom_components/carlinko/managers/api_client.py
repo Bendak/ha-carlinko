@@ -784,9 +784,7 @@ class ApiClient:
                 payloads,
                 vin,
                 uid,
-                control_error_reply(
-                    normalized, reason="cannot encrypt remote command"
-                ),
+                control_error_reply(normalized, reason="cannot encrypt remote command"),
             )
         payloads["encrypted"] = ciphertext
         return modes, payloads, vin, uid, None
@@ -838,9 +836,7 @@ class ApiClient:
             raw = await self._post_remote_control(
                 vid, dsn, payloads[active_mode], timeout, post_timeout
             )
-            reply = parse_control_reply(
-                normalized, raw, mode=f"{active_mode}-fallback"
-            )
+            reply = parse_control_reply(normalized, raw, mode=f"{active_mode}-fallback")
 
         # Save plain-control preference only after a reply confirms T-Box encoding.
         if (
