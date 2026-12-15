@@ -98,7 +98,7 @@ async def test_lock_lock_unlock() -> None:
 async def test_climate_turn_off() -> None:
     coordinator = _coordinator()
     entity = CarlinkoClimate(coordinator, _spec("climate"), "veh-1")
-    assert entity.target_temperature == 22.0
+    assert entity.native_target_temperature == 22.0
     await entity.async_set_hvac_mode(HVACMode.OFF)
     coordinator.async_send_control.assert_awaited_with("741000", vehicle_id="veh-1")
 

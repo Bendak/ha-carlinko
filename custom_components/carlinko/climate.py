@@ -38,7 +38,7 @@ async def async_setup_entry(
 
 
 class CarlinkoClimate(CarlinkoEntity, ClimateEntity):
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = [HVACMode.OFF, HVACMode.COOL]
 
     def __init__(
@@ -83,7 +83,7 @@ class CarlinkoClimate(CarlinkoEntity, ClimateEntity):
             return _DEFAULT_TEMP_STEP
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         if not self._ac_temp_supported:
             return None
         state = self.coordinator.vehicle_data(self.vehicle_id)
@@ -131,3 +131,18 @@ class CarlinkoClimate(CarlinkoEntity, ClimateEntity):
         temp_byte = _TEMP_HALF_DEG_OFFSET + int(round(celsius * 2))
         opcode = f"{_TEMP_SET_PREFIX}{temp_byte:02X}"
         await self.coordinator.async_send_control(opcode, vehicle_id=self.vehicle_id)
+
+
+# --- HA <= 2026.10 compatibility ------------------------------------------------
+# 2026.11 renamed the temperature properties to the native_* API and deprecated
+# the old names (removal 2027.11). Expose the old names only on cores that lack
+# the new API, so this class does not override the deprecated members on new
+# cores (HA still provides the inherited aliases).
+def _apply_legacy_climate_aliases(cls: type, base: type) -> None:
+    """Mirror the native_* temperature names onto the legacy ones on old cores."""
+    if not hasattr(base, "native_target_temperature"):
+        cls.target_temperature = cls.native_target_temperature
+        cls._attr_temperature_unit = cls._attr_native_temperature_unit
+
+
+_apply_legacy_climate_aliases(CarlinkoClimate, ClimateEntity)

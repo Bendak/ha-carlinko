@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import importlib.util
+import sys
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from custom_components.carlinko.climate import CarlinkoClimate
+import custom_components.carlinko.climate as climate_module
+from custom_components.carlinko.climate import (
+    CarlinkoClimate,
+    _apply_legacy_climate_aliases,
+)
 from custom_components.carlinko.common.entity_descriptions import get_entity_description
 from custom_components.carlinko.common.helpers import overlay_bool_caps
 from custom_components.carlinko.cover import CarlinkoCover
@@ -16,6 +22,8 @@ from custom_components.carlinko.models.entity_specs import (
     get_entity_specs,
 )
 from custom_components.carlinko.select import CarlinkoSelect
+import homeassistant.components.climate as ha_climate
+from homeassistant.components.climate import ClimateEntity
 from homeassistant.components.cover import CoverEntityFeature
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.const import UnitOfLength, UnitOfPressure, UnitOfSpeed
@@ -244,7 +252,7 @@ async def test_climate_target_temp_from_caps() -> None:
     coordinator.async_send_control = AsyncMock()
 
     climate = CarlinkoClimate(coordinator, _spec("climate"), "veh-1")
-    assert climate.target_temperature == 22.0
+    assert climate.native_target_temperature == 22.0
     assert climate.min_temp == 16.0
     assert climate.max_temp == 30.0
     await climate.async_set_temperature(temperature=23)
@@ -273,7 +281,7 @@ async def test_climate_target_temp_half_degree_caps() -> None:
     coordinator.async_send_control = AsyncMock()
 
     climate = CarlinkoClimate(coordinator, _spec("climate"), "veh-1")
-    assert climate.target_temperature == 24.5
+    assert climate.native_target_temperature == 24.5
     assert climate.min_temp == 15.5
     assert climate.max_temp == 30.5
     assert climate.target_temperature_step == 0.5
@@ -296,4 +304,54 @@ async def test_climate_target_temp_half_degree_caps() -> None:
         "ac_temp": 255,
         "ac_temp_calculated": None,
     }
-    assert climate.target_temperature is None
+    assert climate.native_target_temperature is None
+
+
+def test_climate_uses_native_temperature_api() -> None:
+    assert "native_target_temperature" in CarlinkoClimate.__dict__
+    assert "_attr_native_temperature_unit" in CarlinkoClimate.__dict__
+    if hasattr(ClimateEntity, "native_target_temperature"):
+        assert "target_temperature" not in CarlinkoClimate.__dict__
+        assert "_attr_temperature_unit" not in CarlinkoClimate.__dict__
+
+
+def test_legacy_climate_aliases_follow_core_api() -> None:
+    class _NewCore:
+        native_target_temperature = property(lambda self: 22.0)
+
+    class _NewEntity:
+        native_target_temperature = property(lambda self: 22.0)
+        _attr_native_temperature_unit = "C"
+
+    _apply_legacy_climate_aliases(_NewEntity, _NewCore)
+    assert "target_temperature" not in _NewEntity.__dict__
+    assert "_attr_temperature_unit" not in _NewEntity.__dict__
+
+    class _OldCore:
+        pass
+
+    class _OldEntity:
+        native_target_temperature = property(lambda self: 22.0)
+        _attr_native_temperature_unit = "C"
+
+    _apply_legacy_climate_aliases(_OldEntity, _OldCore)
+    assert isinstance(_OldEntity.__dict__["target_temperature"], property)
+    assert _OldEntity._attr_temperature_unit == "C"
+
+
+def test_climate_module_wires_legacy_aliases_for_old_core(monkeypatch) -> None:
+    class _LegacyClimateEntity:
+        """Stand-in for a pre-2026.11 ClimateEntity without the native_* API."""
+
+    monkeypatch.setattr(ha_climate, "ClimateEntity", _LegacyClimateEntity)
+    name = "custom_components.carlinko._climate_legacy_probe"
+    spec = importlib.util.spec_from_file_location(name, climate_module.__file__)
+    assert spec is not None and spec.loader is not None
+    probe = importlib.util.module_from_spec(spec)
+    sys.modules[name] = probe
+    try:
+        spec.loader.exec_module(probe)
+        assert "target_temperature" in probe.CarlinkoClimate.__dict__
+        assert probe.CarlinkoClimate._attr_temperature_unit == "°C"
+    finally:
+        sys.modules.pop(name, None)
