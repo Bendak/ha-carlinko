@@ -687,6 +687,33 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 f"location probe on fleet add failed vehicle={partial_id(vehicle_id)}"
             )
 
+    def _async_get_vehicle_device(self, vehicle_id: str) -> dr.DeviceEntry | None:
+        """Return this entry's device for a vehicle.
+
+        Identifiers are only unique per config entry since HA 2026.8; scope the
+        lookup when the core supports it, otherwise fall back to the old API.
+        """
+        registry = dr.async_get(self.hass)
+        if hasattr(registry, "async_get_device_by_identifier"):
+            return registry.async_get_device_by_identifier(
+                (DOMAIN, vehicle_id), self.entry.entry_id
+            )
+        return registry.async_get_device(identifiers={(DOMAIN, vehicle_id)})
+
+    def _async_remove_vehicle_device(self, device: dr.DeviceEntry) -> None:
+        """Drop a vehicle device from the registry.
+
+        Since HA 2026.8 a device belongs to a single config entry, so removal
+        uses ``async_remove_device``; older cores detach the entry the old way.
+        """
+        registry = dr.async_get(self.hass)
+        if hasattr(registry, "async_get_device_by_identifier"):
+            registry.async_remove_device(device.id)
+        else:
+            registry.async_update_device(
+                device.id, remove_config_entry_id=self.entry.entry_id
+            )
+
     def _async_refresh_device(self, vehicle_id: str) -> None:
         """Update DeviceInfo fields when vehicle cache/meta changes."""
         rt = self._vehicles.get(str(vehicle_id))
@@ -697,7 +724,7 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         vin = rt.meta.get("vin") or ""
         serial = vin if vin and vin != "—" else (rt.device_sn or None)
         registry = dr.async_get(self.hass)
-        device = registry.async_get_device(identifiers={(DOMAIN, vehicle_id)})
+        device = self._async_get_vehicle_device(vehicle_id)
         if device is None:
             return
         registry.async_update_device(
@@ -710,12 +737,9 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _async_remove_device(self, vehicle_id: str) -> None:
         """Drop HA device registry entry when a vehicle leaves the account."""
-        registry = dr.async_get(self.hass)
-        device = registry.async_get_device(identifiers={(DOMAIN, vehicle_id)})
+        device = self._async_get_vehicle_device(vehicle_id)
         if device is not None:
-            registry.async_update_device(
-                device.id, remove_config_entry_id=self.entry.entry_id
-            )
+            self._async_remove_vehicle_device(device)
             _LOGGER.info(f"device registry removed vehicle={vehicle_id}")
         self._was_available.pop(str(vehicle_id), None)
 
@@ -726,9 +750,7 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for device in dr.async_entries_for_config_entry(registry, self.entry.entry_id):
             vids = [ident[1] for ident in device.identifiers if ident[0] == DOMAIN]
             if vids and not any(v in live for v in vids):
-                registry.async_update_device(
-                    device.id, remove_config_entry_id=self.entry.entry_id
-                )
+                self._async_remove_vehicle_device(device)
 
     def _start_ws(self, vehicle_id: str) -> None:
         rt = self._vehicles.get(vehicle_id)

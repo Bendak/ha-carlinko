@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -31,6 +32,7 @@ from custom_components.carlinko.services import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.storage import Store
 
 _VEHICLES = [
@@ -506,3 +508,146 @@ async def test_rest_state_poll_applies_blob_when_disconnected(
         update_data.assert_called_once_with(blob)
         handle_frame.assert_called_once()
         assert handle_frame.call_args.args[0] == "veh-1"
+
+
+def _runtime(plate: str = "AAA111", vin: str = "VIN1", sn: str = "sn-1"):
+    return SimpleNamespace(
+        meta={"plate": plate, "model": "J7", "vin": vin}, device_sn=sn
+    )
+
+
+def _entry_uid(unique_id: str) -> MockConfigEntry:
+    return MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=unique_id,
+        data={
+            CONF_EMAIL: "user@example.com",
+            CONF_PASSWORD: "secret",
+            CONF_REGION: "sea",
+        },
+    )
+
+
+def _coord(hass: HomeAssistant, entry: MockConfigEntry) -> CarlinkoCoordinator:
+    return CarlinkoCoordinator(hass, entry, _store(hass, entry), MagicMock())
+
+
+def _register(hass, entry, vehicle_id: str, object_id: str):
+    registry = dr.async_get(hass)
+    return registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, vehicle_id)},
+        name=object_id,
+    )
+
+
+class _LegacyRegistry:
+    """Standalone pre-2026.8 registry stub: no entry-scoped lookup API."""
+
+    def __init__(self, device, calls: list) -> None:
+        self._device = device
+        self._calls = calls
+        self.lookups: list = []
+
+    def async_get_device(self, *, identifiers=None, connections=None):
+        self.lookups.append(identifiers)
+        return self._device
+
+    def async_update_device(self, device_id, **kwargs) -> None:
+        self._calls.append((device_id, kwargs))
+
+    def async_remove_device(self, device_id) -> None:  # pragma: no cover
+        raise AssertionError("async_remove_device used without the 2026.8 lookup API")
+
+
+@pytest.mark.asyncio
+async def test_refresh_device_lookup_is_scoped_to_entry(hass: HomeAssistant) -> None:
+    entry_a = _entry_uid("a@example.com")
+    entry_b = _entry_uid("b@example.com")
+    entry_a.add_to_hass(hass)
+    entry_b.add_to_hass(hass)
+    registry = dr.async_get(hass)
+    dev_a = _register(hass, entry_a, "veh-1", "car_a")
+    dev_b = _register(hass, entry_b, "veh-1", "car_b")
+
+    coordinator = _coord(hass, entry_a)
+    coordinator._vehicles = {"veh-1": _runtime()}
+    coordinator._async_refresh_device("veh-1")
+
+    assert registry.async_get(dev_a.id).name == "AAA111"
+    assert registry.async_get(dev_b.id).name == dev_b.name
+
+    # Entry C has no device for a vehicle id that entry B does own.
+    entry_c = _entry_uid("c@example.com")
+    entry_c.add_to_hass(hass)
+    dev_b9 = _register(hass, entry_b, "veh-9", "car_b9")
+    coordinator_c = _coord(hass, entry_c)
+    coordinator_c._vehicles = {"veh-9": _runtime(plate="CCC999")}
+    coordinator_c._async_refresh_device("veh-9")
+
+    assert registry.async_get(dev_b9.id).name == dev_b9.name
+
+
+@pytest.mark.asyncio
+async def test_remove_device_detaches_only_this_entry(hass: HomeAssistant) -> None:
+    entry_a = _entry_uid("a@example.com")
+    entry_b = _entry_uid("b@example.com")
+    entry_a.add_to_hass(hass)
+    entry_b.add_to_hass(hass)
+    registry = dr.async_get(hass)
+    dev_a1 = _register(hass, entry_a, "veh-1", "car_a1")
+    dev_a2 = _register(hass, entry_a, "veh-2", "car_a2")
+    dev_b2 = _register(hass, entry_b, "veh-2", "car_b2")
+
+    coordinator = _coord(hass, entry_a)
+    with patch("homeassistant.helpers.device_registry.report_usage") as report:
+        coordinator._async_remove_device("veh-2")
+
+    assert registry.async_get(dev_a2.id) is None
+    assert registry.async_get(dev_a1.id) is not None
+    assert registry.async_get(dev_b2.id) is not None
+    report.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_stale_devices_keeps_live_and_other_entries(
+    hass: HomeAssistant,
+) -> None:
+    entry_a = _entry_uid("a@example.com")
+    entry_b = _entry_uid("b@example.com")
+    entry_a.add_to_hass(hass)
+    entry_b.add_to_hass(hass)
+    registry = dr.async_get(hass)
+    dev_live = _register(hass, entry_a, "veh-1", "car_live")
+    dev_stale = _register(hass, entry_a, "veh-gone", "car_stale")
+    dev_other = _register(hass, entry_b, "veh-gone", "car_other")
+
+    coordinator = _coord(hass, entry_a)
+    coordinator._vehicles = {"veh-1": _runtime()}
+    with patch("homeassistant.helpers.device_registry.report_usage") as report:
+        coordinator._async_cleanup_stale_devices()
+
+    assert registry.async_get(dev_stale.id) is None
+    assert registry.async_get(dev_live.id) is not None
+    assert registry.async_get(dev_other.id) is not None
+    report.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_device_lookup_falls_back_on_old_registry(hass: HomeAssistant) -> None:
+    entry = _entry()
+    entry.add_to_hass(hass)
+    coordinator = _coord(hass, entry)
+    device = SimpleNamespace(id="dev-legacy")
+    calls: list = []
+    legacy = _LegacyRegistry(device, calls)
+
+    with patch(
+        "custom_components.carlinko.managers.coordinator.dr.async_get",
+        return_value=legacy,
+    ):
+        assert coordinator._async_get_vehicle_device("veh-1") is device
+        coordinator._async_remove_vehicle_device(device)
+
+    assert legacy.lookups == [{(DOMAIN, "veh-1")}]
+    assert calls == [("dev-legacy", {"remove_config_entry_id": entry.entry_id})]
