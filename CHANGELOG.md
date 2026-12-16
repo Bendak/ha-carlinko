@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.14] - 2026-12-16
+
+### Fixed
+
+- Home Assistant 2026.12 compatibility: climate entities use the `native_*` temperature API (`native_target_temperature`, `_attr_native_temperature_unit`; deprecated names removed in HA 2027.11) while still exposing the legacy names on cores below HA 2026.11 (down to the supported HA 2026.8 minimum)
+- Device registry lookups and removals are now scoped to the integration's config entry, matching HA 2026.8 single-config-entry devices (`async_get_device_by_identifier`, `async_remove_device`; the legacy `async_get_device` and `remove_config_entry_id` calls are removed in HA 2027.8)
+- Encode the A/C target temperature (`7411`) from the vehicle's A/C caps (`TemperatureStepValue`): `step >= 1` (whole-degree T-Box, e.g. Jaecoo 7) sends the raw °C byte — live-tested on Jaecoo 7 (the offset byte is refused with `result=01`); `step < 1` or a missing/unusable step keeps the 0.1.13 `0x80 + 2 × °C` byte (half-degree T-Box, e.g. Jaecoo J5). Status-blob decoding is unchanged and caps-unaware (raw 15 °C / 31 °C decode as `None` / `15.5 °C`)
+- `climate.set_temperature` honours the `hvac_mode` kwarg: unsupported modes are rejected, `hvac_mode: off` sends `741000` and skips the setpoint (a setpoint would turn the A/C back on), and a cooling request sends only the setpoint (the T-Box powers the A/C on when it receives one — verified live on Jaecoo 7, unverified on other T-Box generations); non-finite temperatures and out-of-range encodings are rejected
+
 ## [0.1.13] - 2026-12-14
 
 ### Fixed
