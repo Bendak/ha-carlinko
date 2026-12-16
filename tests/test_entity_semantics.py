@@ -23,10 +23,11 @@ from custom_components.carlinko.models.entity_specs import (
 )
 from custom_components.carlinko.select import CarlinkoSelect
 import homeassistant.components.climate as ha_climate
-from homeassistant.components.climate import ClimateEntity
+from homeassistant.components.climate import ClimateEntity, HVACMode
 from homeassistant.components.cover import CoverEntityFeature
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.const import UnitOfLength, UnitOfPressure, UnitOfSpeed
+from homeassistant.exceptions import ServiceValidationError
 
 
 def _spec(key: str):
@@ -257,12 +258,47 @@ async def test_climate_target_temp_from_caps() -> None:
     assert climate.max_temp == 30.0
     await climate.async_set_temperature(temperature=23)
     coordinator.async_send_control.assert_awaited_once_with(
-        "7411AE", vehicle_id="veh-1"
+        "741117", vehicle_id="veh-1"
     )
 
 
 @pytest.mark.asyncio
-async def test_climate_target_temp_half_degree_caps() -> None:
+async def test_climate_target_temp_raw_celsius_for_whole_degree_caps() -> None:
+    coordinator = MagicMock()
+    coordinator.store.get_vehicle_meta.return_value = {
+        "plate": "P",
+        "model": "M",
+        "vin": "V",
+    }
+    coordinator.caps_for.return_value = {
+        "ac": {"temp": True, "min": 15, "max": 31, "step": 1}
+    }
+    coordinator.vehicle_data.return_value = {
+        "vehicle": {"plate": "P", "model": "M"},
+        "ac_on": True,
+        "ac_temp": 22,
+        "ac_temp_calculated": 22.0,
+    }
+    coordinator.async_send_control = AsyncMock()
+
+    climate = CarlinkoClimate(coordinator, _spec("climate"), "veh-1")
+    assert climate.target_temperature_step == 1.0
+
+    await climate.async_set_temperature(temperature=22.0)
+    coordinator.async_send_control.assert_awaited_with("741116", vehicle_id="veh-1")
+
+    await climate.async_set_temperature(temperature=19.0)
+    coordinator.async_send_control.assert_awaited_with("741113", vehicle_id="veh-1")
+
+    await climate.async_set_temperature(temperature=15.0)
+    coordinator.async_send_control.assert_awaited_with("74110F", vehicle_id="veh-1")
+
+    await climate.async_set_temperature(temperature=31.0)
+    coordinator.async_send_control.assert_awaited_with("74111F", vehicle_id="veh-1")
+
+
+@pytest.mark.asyncio
+async def test_climate_target_temp_half_degree_for_fractional_step_caps() -> None:
     coordinator = MagicMock()
     coordinator.store.get_vehicle_meta.return_value = {
         "plate": "P",
@@ -292,6 +328,10 @@ async def test_climate_target_temp_half_degree_caps() -> None:
     await climate.async_set_temperature(temperature=24.5)
     coordinator.async_send_control.assert_awaited_with("7411B1", vehicle_id="veh-1")
 
+    # Rounding (not truncation) of the half-degree byte: 21.3 -> 0x80+43=AB
+    await climate.async_set_temperature(temperature=21.3)
+    coordinator.async_send_control.assert_awaited_with("7411AB", vehicle_id="veh-1")
+
     await climate.async_set_temperature(temperature=14.0)
     coordinator.async_send_control.assert_awaited_with("74119F", vehicle_id="veh-1")
 
@@ -305,6 +345,203 @@ async def test_climate_target_temp_half_degree_caps() -> None:
         "ac_temp_calculated": None,
     }
     assert climate.native_target_temperature is None
+
+
+@pytest.mark.asyncio
+async def test_climate_set_temperature_honours_hvac_mode() -> None:
+    coordinator = MagicMock()
+    coordinator.store.get_vehicle_meta.return_value = {
+        "plate": "P",
+        "model": "M",
+        "vin": "V",
+    }
+    coordinator.caps_for.return_value = {
+        "ac": {"temp": True, "min": 16, "max": 30, "step": 1}
+    }
+    coordinator.vehicle_data.return_value = {
+        "vehicle": {"plate": "P", "model": "M"},
+        "ac_on": False,
+    }
+    coordinator.async_send_control = AsyncMock()
+
+    climate = CarlinkoClimate(coordinator, _spec("climate"), "veh-1")
+    # A setpoint alone powers the A/C on; no separate A/C-on command.
+    await climate.async_set_temperature(temperature=21, hvac_mode=HVACMode.COOL)
+    assert [c.args[0] for c in coordinator.async_send_control.await_args_list] == [
+        "741115"
+    ]
+
+    # Turning off must not send the setpoint afterwards (it would re-enable).
+    coordinator.async_send_control.reset_mock()
+    coordinator.vehicle_data.return_value = {
+        "vehicle": {"plate": "P", "model": "M"},
+        "ac_on": True,
+    }
+    await climate.async_set_temperature(temperature=21, hvac_mode=HVACMode.OFF)
+    assert [c.args[0] for c in coordinator.async_send_control.await_args_list] == [
+        "741000"
+    ]
+
+    coordinator.async_send_control.reset_mock()
+    await climate.async_set_temperature(temperature=21)
+    assert [c.args[0] for c in coordinator.async_send_control.await_args_list] == [
+        "741115"
+    ]
+
+    # Explicit OFF must send 741000 even when cached telemetry says off
+    # (telemetry can be stale, e.g. COOL sent moments before).
+    coordinator.async_send_control.reset_mock()
+    coordinator.vehicle_data.return_value = {
+        "vehicle": {"plate": "P", "model": "M"},
+        "ac_on": False,
+    }
+    await climate.async_set_temperature(temperature=21, hvac_mode=HVACMode.OFF)
+    assert [c.args[0] for c in coordinator.async_send_control.await_args_list] == [
+        "741000"
+    ]
+
+
+def _climate_for_caps(ac_caps: dict, *, ac_on: bool = False):
+    coordinator = MagicMock()
+    coordinator.store.get_vehicle_meta.return_value = {
+        "plate": "P",
+        "model": "M",
+        "vin": "V",
+    }
+    coordinator.caps_for.return_value = {"ac": {"temp": True, **ac_caps}}
+    coordinator.vehicle_data.return_value = {
+        "vehicle": {"plate": "P", "model": "M"},
+        "ac_on": ac_on,
+    }
+    coordinator.async_send_control = AsyncMock()
+    climate = CarlinkoClimate(coordinator, _spec("climate"), "veh-1")
+    return climate, coordinator
+
+
+@pytest.mark.asyncio
+async def test_climate_set_temperature_accepts_string_hvac_mode() -> None:
+    climate, coordinator = _climate_for_caps({"min": 16, "max": 30, "step": 1})
+    await climate.async_set_temperature(temperature=21, hvac_mode="cool")
+    coordinator.async_send_control.assert_awaited_once_with(
+        "741115", vehicle_id="veh-1"
+    )
+
+    coordinator.async_send_control.reset_mock()
+    await climate.async_set_temperature(temperature=21, hvac_mode="off")
+    coordinator.async_send_control.assert_awaited_once_with(
+        "741000", vehicle_id="veh-1"
+    )
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        HVACMode.HEAT,
+        HVACMode.AUTO,
+        HVACMode.DRY,
+        HVACMode.FAN_ONLY,
+        HVACMode.HEAT_COOL,
+        "bogus",
+    ],
+)
+@pytest.mark.asyncio
+async def test_climate_set_temperature_rejects_unsupported_mode(mode) -> None:
+    climate, coordinator = _climate_for_caps({"min": 16, "max": 30, "step": 1})
+    with pytest.raises(ServiceValidationError):
+        await climate.async_set_temperature(temperature=21, hvac_mode=mode)
+    coordinator.async_send_control.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("ac_caps", "expected"),
+    [
+        # whole-degree caps -> raw °C byte
+        ({"min": 16, "max": 30, "step": 1}, "741115"),
+        ({"min": 16, "max": 30, "step": 2}, "741115"),
+        # half-degree caps and unknown/unusable step -> 0.1.13 offset byte
+        ({"min": 15.5, "max": 30.5, "step": 0.5}, "7411AA"),
+        ({"min": 16, "max": 30, "step": 0}, "7411AA"),
+        ({"min": 16, "max": 30}, "7411AA"),
+        ({"min": 16, "max": 30, "step": "bad"}, "7411AA"),
+        ({"min": 16, "max": 30, "step": -1}, "7411AA"),
+        ({"min": 16, "max": 30, "step": "nan"}, "7411AA"),
+        ({"min": 16, "max": 30, "step": 10**500}, "7411AA"),
+        ({"min": 16, "max": 30, "step": True}, "7411AA"),
+        ({"min": 16, "max": 30, "step": False}, "7411AA"),
+        # non-finite bounds fall back to the defaults 16..30 while a valid
+        # whole-degree step still selects the raw byte
+        ({"min": "nan", "max": "inf", "step": 1}, "741115"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_climate_setpoint_encoding_from_caps_step(
+    ac_caps: dict, expected: str
+) -> None:
+    climate, coordinator = _climate_for_caps(ac_caps)
+    await climate.async_set_temperature(temperature=21)
+    coordinator.async_send_control.assert_awaited_once_with(
+        expected, vehicle_id="veh-1"
+    )
+
+
+@pytest.mark.asyncio
+async def test_climate_whole_degree_rounding_and_clamp() -> None:
+    climate, coordinator = _climate_for_caps({"min": 15, "max": 31, "step": 1})
+
+    await climate.async_set_temperature(temperature=21.6)
+    coordinator.async_send_control.assert_awaited_with("741116", vehicle_id="veh-1")
+
+    await climate.async_set_temperature(temperature=22.4)
+    coordinator.async_send_control.assert_awaited_with("741116", vehicle_id="veh-1")
+
+    await climate.async_set_temperature(temperature=10.0)
+    coordinator.async_send_control.assert_awaited_with("74110F", vehicle_id="veh-1")
+
+    await climate.async_set_temperature(temperature=40.0)
+    coordinator.async_send_control.assert_awaited_with("74111F", vehicle_id="veh-1")
+
+
+@pytest.mark.parametrize("bad_temp", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.asyncio
+async def test_climate_set_temperature_rejects_non_finite(bad_temp: float) -> None:
+    climate, coordinator = _climate_for_caps({"min": 15, "max": 31, "step": 1})
+    with pytest.raises(ServiceValidationError):
+        await climate.async_set_temperature(temperature=bad_temp)
+    coordinator.async_send_control.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_climate_malformed_bounds_fall_back_to_defaults() -> None:
+    climate, coordinator = _climate_for_caps({"min": "nan", "max": "inf", "step": 1})
+    assert climate.min_temp == 16.0
+    assert climate.max_temp == 30.0
+    await climate.async_set_temperature(temperature=40.0)
+    coordinator.async_send_control.assert_awaited_once_with(
+        "74111E", vehicle_id="veh-1"
+    )
+
+    climate, coordinator = _climate_for_caps({"min": 0, "max": 1e308})
+    with pytest.raises(ServiceValidationError):
+        await climate.async_set_temperature(temperature=1e308)
+    coordinator.async_send_control.assert_not_awaited()
+
+    # Huge raw temperature values are rejected without sending anything.
+    climate, coordinator = _climate_for_caps({"min": 16, "max": 30, "step": 1})
+    await climate.async_set_temperature(temperature=10**500)
+    coordinator.async_send_control.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_climate_rejects_unencodable_setpoint() -> None:
+    climate, coordinator = _climate_for_caps({"min": -5, "max": 70, "step": 1})
+    with pytest.raises(ServiceValidationError):
+        await climate.async_set_temperature(temperature=-10)
+    coordinator.async_send_control.assert_not_awaited()
+
+    climate, coordinator = _climate_for_caps({"min": 0, "max": 70, "step": 0.5})
+    with pytest.raises(ServiceValidationError):
+        await climate.async_set_temperature(temperature=70)
+    coordinator.async_send_control.assert_not_awaited()
 
 
 def test_climate_uses_native_temperature_api() -> None:

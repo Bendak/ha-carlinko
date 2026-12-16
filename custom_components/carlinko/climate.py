@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import math
+
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
     ClimateEntity,
     ClimateEntityFeature,
     HVACMode,
@@ -10,6 +13,7 @@ from homeassistant.components.climate import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .common.base_entity import CarlinkoEntity
@@ -24,6 +28,17 @@ _DEFAULT_MAX_TEMP = 30.0
 _DEFAULT_TEMP_STEP = 1.0
 _TEMP_SET_PREFIX = "7411"
 _TEMP_HALF_DEG_OFFSET = 0x80
+
+
+def _caps_float(raw: object, default: float) -> float:
+    """Return a finite float from a capability value, or ``default``."""
+    if raw is None or isinstance(raw, bool):
+        return default
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return value if math.isfinite(value) else default
 
 
 async def async_setup_entry(
@@ -60,27 +75,15 @@ class CarlinkoClimate(CarlinkoEntity, ClimateEntity):
 
     @property
     def min_temp(self) -> float:
-        raw = self._ac_caps.get("min")
-        try:
-            return float(raw) if raw is not None else _DEFAULT_MIN_TEMP
-        except (TypeError, ValueError):
-            return _DEFAULT_MIN_TEMP
+        return _caps_float(self._ac_caps.get("min"), _DEFAULT_MIN_TEMP)
 
     @property
     def max_temp(self) -> float:
-        raw = self._ac_caps.get("max")
-        try:
-            return float(raw) if raw is not None else _DEFAULT_MAX_TEMP
-        except (TypeError, ValueError):
-            return _DEFAULT_MAX_TEMP
+        return _caps_float(self._ac_caps.get("max"), _DEFAULT_MAX_TEMP)
 
     @property
     def target_temperature_step(self) -> float:
-        raw = self._ac_caps.get("step")
-        try:
-            return float(raw) if raw is not None else _DEFAULT_TEMP_STEP
-        except (TypeError, ValueError):
-            return _DEFAULT_TEMP_STEP
+        return _caps_float(self._ac_caps.get("step"), _DEFAULT_TEMP_STEP)
 
     @property
     def native_target_temperature(self) -> float | None:
@@ -118,19 +121,70 @@ class CarlinkoClimate(CarlinkoEntity, ClimateEntity):
         await self._async_send_action("off")
 
     async def async_set_temperature(self, **kwargs) -> None:
+        # The T-Box powers the A/C on when it receives a setpoint (verified
+        # live on Jaecoo 7: sending 7411xx while off leaves the entity in
+        # `cool`; other T-Box generations are unverified), so a cool request
+        # needs only the setpoint. Switching off skips the setpoint, or the
+        # car would turn the A/C back on.
+        hvac_mode = kwargs.get(ATTR_HVAC_MODE)
+        if hvac_mode is not None:
+            try:
+                mode = (
+                    hvac_mode
+                    if isinstance(hvac_mode, HVACMode)
+                    else HVACMode(str(hvac_mode))
+                )
+            except ValueError as err:
+                raise ServiceValidationError(
+                    f"Unsupported hvac_mode for CarLinko climate: {hvac_mode}"
+                ) from err
+            if mode not in self.hvac_modes:
+                raise ServiceValidationError(
+                    f"Unsupported hvac_mode for CarLinko climate: {mode}"
+                )
+            if mode == HVACMode.OFF:
+                # Explicit off always sends the A/C-off command: telemetry
+                # can be stale, so do not skip it based on cached state.
+                await self.async_set_hvac_mode(HVACMode.OFF)
+                return
         if not self._ac_temp_supported:
             return
         temp = kwargs.get(ATTR_TEMPERATURE)
         if temp is None:
             return
         try:
-            celsius = round(float(temp) * 2) / 2
-        except (TypeError, ValueError):
+            celsius = float(temp)
+        except (TypeError, ValueError, OverflowError):
             return
+        if not math.isfinite(celsius):
+            raise ServiceValidationError("Temperature must be a finite number")
         celsius = max(self.min_temp, min(self.max_temp, celsius))
-        temp_byte = _TEMP_HALF_DEG_OFFSET + int(round(celsius * 2))
-        opcode = f"{_TEMP_SET_PREFIX}{temp_byte:02X}"
+        opcode = self._encode_setpoint(celsius)
         await self.coordinator.async_send_control(opcode, vehicle_id=self.vehicle_id)
+
+    def _encode_setpoint(self, celsius: float) -> str:
+        """Encode the target temperature for this vehicle's T-Box generation.
+
+        Whole-degree T-Boxes (caps step >= 1 °C, e.g. Jaecoo 7) expect the raw
+        °C byte and refuse the ``0x80 + 2 × °C`` byte with T-Box result 0x01.
+        Half-degree T-Boxes (e.g. Jaecoo J5) and vehicles whose caps carry no
+        usable step keep the 0.1.13 ``0x80 + 2 × °C`` encoding.
+        """
+        step = _caps_float(self._ac_caps.get("step"), 0.0)
+        if step >= 1:
+            temp_byte = int(round(celsius))
+        else:
+            scaled = celsius * 2
+            if not math.isfinite(scaled):
+                raise ServiceValidationError(
+                    f"Temperature {celsius} cannot be encoded by this T-Box"
+                )
+            temp_byte = _TEMP_HALF_DEG_OFFSET + int(round(scaled))
+        if not 0 <= temp_byte <= 0xFF:
+            raise ServiceValidationError(
+                f"Temperature {celsius} cannot be encoded by this T-Box"
+            )
+        return f"{_TEMP_SET_PREFIX}{temp_byte:02X}"
 
 
 # --- HA <= 2026.10 compatibility ------------------------------------------------
