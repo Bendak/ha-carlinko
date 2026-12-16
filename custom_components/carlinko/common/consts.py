@@ -354,6 +354,12 @@ KNOWN_CAR_OVERRIDES = {
         "wltp_kwh_100": 14.8,
         "chemistry": "lfp",
     },  # reference (ID)
+    "j7 phev": {
+        "battery_kwh": 18.3,
+        "wltp_kwh_100": 19.68,
+        "powertrain": "phev",
+        "chemistry": "lfp",
+    },  # issue #2 (BR) — default TPMS scale (1.373) matches vehicle
     "tiggo 8 phev": {
         "battery_kwh": 18.3,
         "tpms_scale": 1.779,
@@ -531,4 +537,14 @@ MODEL_SPECS = {
     },
     "tiggo 7 phev": _TIGGO7_SPECS,
     "tiggo 7 csh": _TIGGO7_SPECS,
+    "j7 phev": {
+        "label": "Jaecoo 7 PHEV",
+        "source": "owner-reported, issue #2",
+        "performance": [
+            ["Battery", 18.3, "kWh"],
+            ["Drivetrain", "FWD", ""],
+        ],
+        "dimensions": [],
+        "notes": ["owner_reported"],
+    },
 }
