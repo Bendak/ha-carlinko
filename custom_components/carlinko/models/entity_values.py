@@ -55,6 +55,7 @@ class EntityValueResolver:
         self.store = store
         self._resolvers: dict[str, DerivedResolver] = {
             "charge_power": self._charge_power,
+            "regen_power": self._regen_power,
             "charge_state": self._charge_state,
             "hv_state": self._hv_state,
             "energy_left": self._energy_left,
@@ -91,6 +92,32 @@ class EntityValueResolver:
             return 0
         rate = chg.get("rate_kw")
         return 0 if rate is None else rate
+
+    @staticmethod
+    def _regen_power(_spec: EntitySpec, state: dict) -> Any:
+        """Power fed back to the pack while braking (blob bytes 62-63).
+
+        The pair is bidirectional: while a charging session is active it
+        carries charge power, and on an idle T-Box the same pair carries the
+        braking regen power (docs/api-map.md, owner-verified on an Omoda E5).
+        Only a frame with an idle charge state and no connector on the raw
+        charge_mode byte (0 = none) passes the field through. A charging
+        session reads 0.0 (the car is plugged in, there is nothing to brake);
+        session states 2-5, an unknown code, any connector code while the
+        state still reads idle, or a value that is not an integer all stay
+        unknown instead of inventing a 0 kW sample.
+        """
+        cstate = (state.get("charging") or {}).get("state")
+        if type(cstate) is not int:  # rejects bool, float, None, garbage
+            return None
+        if cstate == 1:  # charging (CHARGE_STATE)
+            return 0.0
+        if cstate != 0:  # 0 = idle (CHARGE_STATE); 2-5 and unknown codes
+            return None
+        cmode = state.get("charge_mode")
+        if type(cmode) is not int or cmode != 0:  # connector live / unknown
+            return None
+        return state.get("charge_power_calculated")
 
     @staticmethod
     def _charge_state(_spec: EntitySpec, state: dict) -> Any:

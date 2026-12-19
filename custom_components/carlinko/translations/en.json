@@ -171,6 +171,9 @@
       "charge_power": {
         "name": "Charge Power"
       },
+      "regen_power": {
+        "name": "Regen power"
+      },
       "consumption": {
         "name": "Consumption"
       },

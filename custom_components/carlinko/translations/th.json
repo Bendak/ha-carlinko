@@ -91,6 +91,9 @@
       "charge_power": {
         "name": "กำลังชาร์จ"
       },
+      "regen_power": {
+        "name": "กำลังไฟฟ้าชาร์จคืน"
+      },
       "consumption": {
         "name": "การใช้พลังงาน"
       },

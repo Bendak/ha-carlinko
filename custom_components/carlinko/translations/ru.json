@@ -91,6 +91,9 @@
       "charge_power": {
         "name": "Мощность зарядки"
       },
+      "regen_power": {
+        "name": "Мощность рекуперации"
+      },
       "consumption": {
         "name": "Расход"
       },

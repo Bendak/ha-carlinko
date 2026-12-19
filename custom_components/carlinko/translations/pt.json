@@ -91,6 +91,9 @@
       "charge_power": {
         "name": "Potência de carga"
       },
+      "regen_power": {
+        "name": "Potência de regeneração"
+      },
       "consumption": {
         "name": "Consumo"
       },

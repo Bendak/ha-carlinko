@@ -150,6 +150,15 @@ ENTITY_SPECS: tuple[EntitySpec, ...] = (
         state_class="measurement",
     ),
     EntitySpec(
+        key="regen_power",
+        platform="sensor",
+        name="Regen power",
+        resolve="regen_power",
+        unit="kW",
+        device_class="power",
+        state_class="measurement",
+    ),
+    EntitySpec(
         key="consumption",
         platform="sensor",
         name="Consumption",

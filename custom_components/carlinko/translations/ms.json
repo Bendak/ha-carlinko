@@ -91,6 +91,9 @@
       "charge_power": {
         "name": "Kuasa pengecasan"
       },
+      "regen_power": {
+        "name": "Kuasa regenerasi"
+      },
       "consumption": {
         "name": "Penggunaan"
       },

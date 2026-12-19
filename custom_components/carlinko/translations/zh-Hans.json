@@ -91,6 +91,9 @@
       "charge_power": {
         "name": "充电功率"
       },
+      "regen_power": {
+        "name": "动能回收功率"
+      },
       "consumption": {
         "name": "能耗"
       },

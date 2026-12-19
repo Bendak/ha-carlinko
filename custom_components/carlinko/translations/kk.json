@@ -91,6 +91,9 @@
       "charge_power": {
         "name": "Зарядтау қуаты"
       },
+      "regen_power": {
+        "name": "Рекуперация қуаты"
+      },
       "consumption": {
         "name": "Тұтыну"
       },

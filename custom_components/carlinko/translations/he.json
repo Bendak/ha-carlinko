@@ -113,6 +113,9 @@
       "charge_power": {
         "name": "כוח טעינה"
       },
+      "regen_power": {
+        "name": "הספק רגנרציה"
+      },
       "consumption": {
         "name": "צריכת חשמל"
       },

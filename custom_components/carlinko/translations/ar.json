@@ -91,6 +91,9 @@
       "charge_power": {
         "name": "قدرة الشحن"
       },
+      "regen_power": {
+        "name": "قدرة الاسترجاع"
+      },
       "consumption": {
         "name": "الاستهلاك"
       },

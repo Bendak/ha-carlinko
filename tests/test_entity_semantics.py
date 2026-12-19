@@ -21,13 +21,21 @@ from custom_components.carlinko.models.entity_specs import (
     ENTITY_SPECS,
     get_entity_specs,
 )
+from custom_components.carlinko.models.entity_values import EntityValueResolver
+from custom_components.carlinko.models.vehicle_state import VehicleState
 from custom_components.carlinko.select import CarlinkoSelect
 import homeassistant.components.climate as ha_climate
 from homeassistant.components.climate import ClimateEntity, HVACMode
 from homeassistant.components.cover import CoverEntityFeature
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
-from homeassistant.const import UnitOfLength, UnitOfPressure, UnitOfSpeed
+from homeassistant.const import (
+    UnitOfLength,
+    UnitOfPower,
+    UnitOfPressure,
+    UnitOfSpeed,
+)
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.entity import EntityCategory
 
 
 def _spec(key: str):
@@ -592,3 +600,307 @@ def test_climate_module_wires_legacy_aliases_for_old_core(monkeypatch) -> None:
         assert probe.CarlinkoClimate._attr_temperature_unit == "°C"
     finally:
         sys.modules.pop(name, None)
+
+
+class _DummyStore:
+    def get_cost_config(self) -> dict:
+        return {}
+
+
+def test_regen_power_sensor_description() -> None:
+    desc = get_entity_description(_spec("regen_power"))
+    assert desc.device_class == SensorDeviceClass.POWER
+    assert desc.state_class == SensorStateClass.MEASUREMENT
+    assert desc.native_unit_of_measurement == UnitOfPower.KILO_WATT
+    assert desc.entity_category == EntityCategory.DIAGNOSTIC
+    assert "regen_power" in {s.key for s in get_entity_specs(platform="sensor")}
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        # idle T-Box, no connector: bytes 62-63 carry the braking regen power
+        (
+            {
+                "charging": {"state": 0},
+                "charge_mode": 0,
+                "charge_power_calculated": 27.6,
+            },
+            27.6,
+        ),
+        (
+            {
+                "charging": {"state": 0},
+                "charge_mode": 0,
+                "charge_power_calculated": 0.0,
+            },
+            0.0,
+        ),
+        # charging: plugged in, the same bytes are charge power, no braking
+        ({"charging": {"state": 1}, "charge_power_calculated": 12.3}, 0.0),
+        # other charging-session states and unknown codes claim nothing
+        (
+            {
+                "charging": {"state": 2},
+                "charge_mode": 0,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        (
+            {
+                "charging": {"state": 3},
+                "charge_mode": 0,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        (
+            {
+                "charging": {"state": 4},
+                "charge_mode": 0,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        (
+            {
+                "charging": {"state": 5},
+                "charge_mode": 0,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        (
+            {
+                "charging": {"state": 9},
+                "charge_mode": 0,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        (
+            {
+                "charging": {"state": 255},
+                "charge_mode": 0,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        # bool / float / unhashable are not charge_state codes
+        (
+            {
+                "charging": {"state": False},
+                "charge_mode": 0,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        (
+            {
+                "charging": {"state": True},
+                "charge_mode": 0,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        (
+            {
+                "charging": {"state": 0.0},
+                "charge_mode": 0,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        (
+            {
+                "charging": {"state": []},
+                "charge_mode": 0,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        # connector code present (AC, DC, unknown code) or no raw byte: not braking
+        (
+            {
+                "charging": {"state": 0},
+                "charge_mode": 1,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        (
+            {
+                "charging": {"state": 0},
+                "charge_mode": 16,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        (
+            {
+                "charging": {"state": 0},
+                "charge_mode": 2,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        (
+            {
+                "charging": {"state": 0},
+                "charge_mode": 255,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        ({"charging": {"state": 0}, "charge_power_calculated": 12.3}, None),
+        (
+            {
+                "charging": {"state": 0},
+                "charge_mode": False,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        (
+            {
+                "charging": {"state": 0},
+                "charge_mode": -1,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        (
+            {
+                "charging": {"state": 0},
+                "charge_mode": 0.0,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        # charging with the field absent or None still reads 0.0 (AC and DC)
+        ({"charging": {"state": 1}}, 0.0),
+        ({"charging": {"state": 1}, "charge_power_calculated": None}, 0.0),
+        (
+            {
+                "charging": {"state": 1},
+                "charge_mode": 1,
+                "charge_power_calculated": 12.3,
+            },
+            0.0,
+        ),
+        (
+            {
+                "charging": {"state": 1},
+                "charge_mode": 16,
+                "charge_power_calculated": 12.3,
+            },
+            0.0,
+        ),
+        # idle with the field absent or None stays unknown
+        ({"charging": {"state": 0}, "charge_mode": 0}, None),
+        (
+            {
+                "charging": {"state": 0},
+                "charge_mode": 0,
+                "charge_power_calculated": None,
+            },
+            None,
+        ),
+        # negative and float codes are not idle (charge_mode 0 so the
+        # charge_state guard is what has to reject them)
+        (
+            {
+                "charging": {"state": -1},
+                "charge_mode": 0,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        (
+            {
+                "charging": {"state": 1.0},
+                "charge_mode": 0,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        # charge state missing / unknown (even with a live value + no connector)
+        ({"charging": {}, "charge_mode": 0, "charge_power_calculated": 12.3}, None),
+        (
+            {
+                "charging": {"state": None},
+                "charge_mode": 0,
+                "charge_power_calculated": 12.3,
+            },
+            None,
+        ),
+        ({"charging": None, "charge_mode": 0, "charge_power_calculated": 12.3}, None),
+        ({"charge_mode": 0, "charge_power_calculated": 12.3}, None),
+        ({}, None),
+    ],
+)
+def test_regen_power_only_reads_the_field_while_idle(state: dict, expected) -> None:
+    spec = _spec("regen_power")
+    resolver = EntityValueResolver(_DummyStore())
+    value = resolver.resolve_value(spec, state)
+    assert value == expected
+    if expected is not None:
+        assert isinstance(value, float)
+
+
+def test_regen_power_end_to_end_from_blob() -> None:
+    """Blob bytes 56 (charge_mode), 57 (charge_state) and 62-63 decide both."""
+    vs = VehicleState()
+    vs.update_metadata({"vehicle": {"model": "Omoda E5"}})
+    blob = bytearray(73)
+    blob[28] = 82
+    blob[62:64] = (0x0114).to_bytes(2, "big")  # 276 * 0.1 = 27.6 kW
+    resolver = EntityValueResolver(_DummyStore())
+
+    def _resolve(charge_mode: int, charge_state: int) -> tuple:
+        blob[56] = charge_mode
+        blob[57] = charge_state
+        state = vs.update_data(blob.hex())
+        return (
+            resolver.resolve_value(_spec("regen_power"), state),
+            resolver.resolve_value(_spec("charge_power"), state),
+        )
+
+    # idle T-Box, no connector: the pair is braking regen
+    assert _resolve(0, 0) == (27.6, 0)
+    # AC / DC charging: the same bytes are charge power, no braking
+    assert _resolve(1, 1) == (0.0, 27.6)
+    assert _resolve(16, 1) == (0.0, 27.6)
+    # a connector code while the state still reads idle is not braking
+    assert _resolve(1, 0) == (None, 0)
+    assert _resolve(16, 0) == (None, 0)
+    # an unknown connector code is not braking either
+    assert _resolve(2, 0) == (None, 0)
+    # charging-session states (complete/stop) with no connector stay unknown
+    assert _resolve(0, 2) == (None, 0)
+    assert _resolve(0, 5) == (None, 0)
+
+
+def test_regen_power_first_frame_short_is_unknown() -> None:
+    """A first frame shorter than EXTENDED carries no charge fields.
+
+    Later short frames keep the previous values: VehicleState.update_data
+    starts from the last state and BlobFields skips sections the blob does
+    not reach (the integration-wide behaviour for every EXTENDED field).
+    """
+    vs = VehicleState()
+    vs.update_metadata({"vehicle": {"model": "Omoda E5"}})
+    blob = bytearray(40)
+    blob[28] = 82
+    state = vs.update_data(blob.hex())
+    resolver = EntityValueResolver(_DummyStore())
+    assert resolver.resolve_value(_spec("regen_power"), state) is None
+    assert resolver.resolve_value(_spec("charge_power"), state) == 0
+
+
+def test_charge_power_ignores_a_rate_when_inactive() -> None:
+    """charge_power's own gate: a rate without an active session is not power."""
+    resolver = EntityValueResolver(_DummyStore())
+    state = {"charging": {"active": False, "state": 0, "rate_kw": 27.6}}
+    assert resolver.resolve_value(_spec("charge_power"), state) == 0

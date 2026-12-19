@@ -91,6 +91,9 @@
       "charge_power": {
         "name": "Daya pengisian"
       },
+      "regen_power": {
+        "name": "Daya regenerasi"
+      },
       "consumption": {
         "name": "Konsumsi"
       },

@@ -91,6 +91,9 @@
       "charge_power": {
         "name": "توان شارژ"
       },
+      "regen_power": {
+        "name": "توان بازیابی"
+      },
       "consumption": {
         "name": "مصرف"
       },

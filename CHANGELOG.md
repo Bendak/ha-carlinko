@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.21] - 2026-12-19
+
+### Added
+
+- `regen_power` diagnostic sensor (kW): braking power fed back to the pack, read from the bidirectional charge-power field (blob bytes 62–63) while the T-Box reports an idle `charge_state` and no connector (`charge_mode` 0) — the state the value was verified in on an Omoda E5. A charging session reads 0 kW; other or unknown `charge_state` values stay unknown instead of a made-up 0. Models whose idle frames keep the pair at 0 (J5 dataset) read a flat 0. `charge_power` is unchanged (charging sessions only)
+
 ## [0.1.20] - 2026-12-16
 
 ### Fixed

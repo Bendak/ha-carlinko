@@ -91,6 +91,9 @@
       "charge_power": {
         "name": "Công suất sạc"
       },
+      "regen_power": {
+        "name": "Công suất thu hồi năng lượng"
+      },
       "consumption": {
         "name": "Mức tiêu thụ"
       },
