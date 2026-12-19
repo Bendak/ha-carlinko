@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.20] - 2026-12-16
+
+### Fixed
+
+- A control command refused with `50006` retries once after a fresh login and then reports a command error, instead of the cloud code being treated as a stale-token/password failure
+
 ## [0.1.14] - 2026-12-16
 
 ### Fixed

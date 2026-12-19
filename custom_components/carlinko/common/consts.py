@@ -88,6 +88,9 @@ WS_HOST_TMPL = "ws://wss-cqr-{region}.hzhjcl.com:4002/"
 API_VERSION = "1.12.0"
 OK_CODE = "0000"
 STALE_TOKEN_CODES = frozenset({"9997", "40001", "40003", "401", "1001", "1002"})
+# "50006" = control refused (not an auth failure — do NOT prompt for password).
+# Handled separately: retry once with a fresh login, then report a control error.
+CONTROL_REFUSED_CODES = frozenset({"50006"})
 # Meta keys preserved across /user/vehicle fleet sync.
 LOCATION_META_KEYS = (
     "location_supported",

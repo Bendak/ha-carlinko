@@ -36,6 +36,7 @@ from ..common.consts import (
     CONF_STEER_HEAT,
     CONF_STREAM_BACKSTOP,
     CONF_WINDSHIELD_HEAT,
+    CONTROL_REFUSED_CODES,
     DOMAIN,
     EVENT_NOTICE,
     FIRMWARE_POLL_INTERVAL_S,
@@ -131,6 +132,7 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.data: dict[str, Any] = {"vehicles": {}}
         # Last operational unread sum per vehicle (drives notice page fetch).
         self._notice_unread_seen: dict[str, int] = {}
+        self._relogin_guard = False
 
     @property
     def vehicle_ids(self) -> list[str]:
@@ -1259,6 +1261,24 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_key="control_failed",
                 translation_placeholders={"error": str(err)},
             ) from err
+        if reply.cloud_code in CONTROL_REFUSED_CODES and not self._relogin_guard:
+            # "50006" = control refused (not an auth failure): retry once with
+            # a fresh login, then report a command error — never prompt for
+            # the password.
+            _LOGGER.warning(
+                f"remote control refused vehicle={partial_id(vid)} "
+                f"code={reply.cloud_code} — re-login + retry once"
+            )
+            self._relogin_guard = True
+            try:
+                await self.api.login()
+                reply = await self.api.send_control(
+                    opcode, timeout=timeout, vehicle_id=vid, device_sn=dsn
+                )
+            except Exception as err:
+                _LOGGER.warning(f"remote control re-login retry failed: {err}")
+            finally:
+                self._relogin_guard = False
         if reply.cloud_code in STALE_TOKEN_CODES:
             _LOGGER.warning(
                 f"remote control stale token vehicle={partial_id(vid)} "
