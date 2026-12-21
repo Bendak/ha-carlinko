@@ -159,6 +159,15 @@ ENTITY_SPECS: tuple[EntitySpec, ...] = (
         state_class="measurement",
     ),
     EntitySpec(
+        key="data_age",
+        platform="sensor",
+        name="Data age",
+        resolve="data_age",
+        unit="min",
+        icon="mdi:clock-alert-outline",
+        cloud_rest=True,
+    ),
+    EntitySpec(
         key="consumption",
         platform="sensor",
         name="Consumption",
@@ -244,6 +253,7 @@ ENTITY_SPECS: tuple[EntitySpec, ...] = (
         name="Online",
         data_path="online",
         device_class="connectivity",
+        cloud_rest=True,
     ),
     EntitySpec(
         key="moving",

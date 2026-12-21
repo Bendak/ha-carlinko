@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from homeassistant.components.device_tracker import SourceType, TrackerEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .common.base_entity import CarlinkoEntity
+from .common.consts import DOMAIN
 from .common.entity_setup import async_setup_entities
+from .common.helpers import vehicle_unique_id
 from .managers.coordinator import CarlinkoCoordinator
 from .models.entity_specs import EntitySpec
 
@@ -29,6 +32,31 @@ async def async_setup_entry(
         async_add_entities,
         CarlinkoDeviceTracker,
     )
+    _async_drop_orphan_trackers(hass, entry, coordinator)
+
+
+@callback
+def _async_drop_orphan_trackers(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    coordinator: CarlinkoCoordinator,
+) -> None:
+    """Remove tracker entities whose car no longer offers a location.
+
+    A T-Box that answers deviceLocate with junk coordinates gets no map
+    entity; the registry entry left from a previous version goes away too.
+    """
+    ent_reg = er.async_get(hass)
+    keep = {
+        vehicle_unique_id(vid, "location")
+        for vid in coordinator.vehicle_ids
+        if coordinator.caps_for(vid).get("location") is True
+    }
+    for reg_entry in er.async_entries_for_config_entry(ent_reg, entry.entry_id):
+        if reg_entry.domain != "device_tracker" or reg_entry.platform != DOMAIN:
+            continue
+        if reg_entry.unique_id not in keep:
+            ent_reg.async_remove(reg_entry.entity_id)
 
 
 class CarlinkoDeviceTracker(CarlinkoEntity, TrackerEntity):

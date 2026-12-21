@@ -15,7 +15,7 @@ from ..models.entity_specs import EntitySpec
 from ..models.entity_values import EntityValueResolver
 from .consts import DOMAIN
 from .entity_descriptions import get_entity_description
-from .helpers import partial_id
+from .helpers import partial_id, vehicle_unique_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ class CarlinkoEntity(CoordinatorEntity[CarlinkoCoordinator]):
         self.vehicle_id = str(vehicle_id)
         self._resolver = EntityValueResolver(coordinator.store)
         self.entity_description = get_entity_description(spec)
-        self._attr_unique_id = f"carlinko_{self.vehicle_id}_{spec.key}"
+        self._attr_unique_id = vehicle_unique_id(self.vehicle_id, spec.key)
         self._attr_translation_key = spec.key
         meta = coordinator.store.get_vehicle_meta(self.vehicle_id)
         vehicle = coordinator.vehicle_data(self.vehicle_id).get("vehicle") or {

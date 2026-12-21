@@ -64,6 +64,15 @@ Notes:
 | POST   | **`/maps/deviceLocate`**                               | **Vehicle GPS + address**                   | Body `{sn, showAddress:1, timestamp}`. Success `0000` → `{lat,lng,address}`. `50052` = query failed (often offline / no fix). `50049` = function unavailable. HA polls every 15 min when supported.                                                                                                                                                                                                                                                                       |
 | POST   | **`/user/vehicle/remoteControl`**                      | **CONTROL the car**                         | body `{vehicleId, deviceSn, data:"<hexcmd>", timeOut:20}`. See control.                                                                                                                                                                                                                                                                                                                                                                                                   |
 
+Location caveats (`/maps/deviceLocate` + `isOnline`, verified 21/12/2026 on a 2025 J7 PHEV, BRA):
+
+- a T-Box without GNSS still answers `0000` and out-of-range coordinates (lat `104.33`,
+  lng `217.26`, address empty) — the same call answers `50008` (`车辆不在线`, vehicle not
+  online) while the box is offline and `isOnline` returns `false`;
+- the integration discards anything outside ±90/±180 or `0,0`, purges stale junk and only
+  allows the map entity (`device_tracker`) after a valid fix has been stored; the `Online`
+  binary sensor follows `isOnline` (the same verdict as the app's "device network" error).
+
 ## Remote control
 
 `POST /user/vehicle/remoteControl` body (note: request field is still named

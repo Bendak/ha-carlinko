@@ -94,6 +94,9 @@
       "regen_power": {
         "name": "Công suất thu hồi năng lượng"
       },
+      "data_age": {
+        "name": "Tuổi dữ liệu"
+      },
       "consumption": {
         "name": "Mức tiêu thụ"
       },

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from .consts import (
@@ -168,3 +169,29 @@ def interpret_device_locate_code(code: str | None) -> bool | None:
     if c.isdigit() and len(c) == 5 and c.startswith("5"):
         return True
     return None
+
+
+def vehicle_unique_id(vehicle_id: str, key: str) -> str:
+    """Entity unique id shared by the entity factory and registry cleanups."""
+    return f"carlinko_{vehicle_id}_{key}"
+
+
+def valid_coordinates(lat: Any, lng: Any) -> bool:
+    """Return whether lat/lng are a usable WGS-84 fix.
+
+    A T-Box without a GPS fix still answers ``deviceLocate`` with code 0000
+    and junk (e.g. lat 104.33 / lng 217.26, or 0,0): anything outside the
+    valid ranges is rejected so the map entity is not created from garbage.
+    """
+    if isinstance(lat, bool) or isinstance(lng, bool):
+        return False
+    try:
+        la = float(lat)
+        lo = float(lng)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if not (math.isfinite(la) and math.isfinite(lo)):
+        return False
+    if la == 0.0 and lo == 0.0:
+        return False
+    return -90.0 <= la <= 90.0 and -180.0 <= lo <= 180.0

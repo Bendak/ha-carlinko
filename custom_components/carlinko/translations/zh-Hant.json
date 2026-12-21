@@ -94,6 +94,9 @@
       "regen_power": {
         "name": "動能回收功率"
       },
+      "data_age": {
+        "name": "資料已過時間"
+      },
       "consumption": {
         "name": "能耗"
       },

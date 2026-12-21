@@ -94,6 +94,9 @@
       "regen_power": {
         "name": "Daya regenerasi"
       },
+      "data_age": {
+        "name": "Usia data"
+      },
       "consumption": {
         "name": "Konsumsi"
       },

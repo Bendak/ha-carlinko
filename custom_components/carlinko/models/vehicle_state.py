@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import re
 import time
 
@@ -48,6 +49,7 @@ class VehicleState:
         self._powertrain_cfg = "auto"
         self._tpms_scale = DEFAULT_TPMS_SCALE
         self._chemistry = DEFAULT_CHEMISTRY
+        self._last_hash: str | None = None
 
     def update_metadata(self, creds):
         """Apply vehicle / tariff / TPMS from store data into self.data."""
@@ -86,13 +88,41 @@ class VehicleState:
         )
         return self.data
 
+    def seed_frame(self, frame_hash: str | None, frame_ts: float | None) -> None:
+        """Restore the last-seen frame marker so a replayed cached blob is not
+        taken for a fresh car report after a restart."""
+        if frame_hash:
+            self._last_hash = str(frame_hash)
+        if frame_ts is not None:
+            try:
+                self.data["frame_ts"] = int(float(frame_ts))
+            except (TypeError, ValueError, OverflowError):
+                pass
+
+    @property
+    def last_frame_hash(self) -> str | None:
+        """Hash of the last frame whose content was accepted (None before)."""
+        return self._last_hash
+
     def update_data(self, hexstr):
-        """Parse action:6 status blob into a local copy, then commit to self.data."""
+        """Parse action:6 status blob into a local copy, then commit to self.data.
+
+        The cloud replays its cached frame to every ``action:6`` request and on
+        WebSocket reconnects, so an identical blob is not a fresh report: only
+        a frame whose content changed counts as the car talking (``frame_ts``
+        moves and ``online`` turns back on). The hash of the last frame is
+        persisted by the coordinator, so a restart still knows the replay.
+        """
+        blob = str(hexstr or "").strip().lower()
+        digest = hashlib.sha1(blob.encode()).hexdigest()[:16]
+        changed = digest != self._last_hash
         new_data = dict(self.data)
         ts = int(time.time())
         new_data["updated"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
         new_data["updated_ts"] = ts
-        new_data["online"] = True
+        if changed:
+            new_data["online"] = True
+            new_data["frame_ts"] = ts
         new_data["age_min"] = 0.0
         new_data["moving"] = False
 
@@ -107,4 +137,5 @@ class VehicleState:
         Enrichments(b, new_data, ctx).apply()
 
         self.data.update(new_data)
+        self._last_hash = digest
         return self.data

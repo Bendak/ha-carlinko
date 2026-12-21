@@ -262,6 +262,7 @@ class CarlinkoStore:
         vehicle_id: str,
         *,
         supported: bool | None = None,
+        has_fix: bool | None = None,
         lat: float | None = None,
         lng: float | None = None,
         address: str | None = None,
@@ -271,6 +272,8 @@ class CarlinkoStore:
         patch: dict[str, Any] = {}
         if supported is not None:
             patch["location_supported"] = bool(supported)
+        if has_fix is not None:
+            patch["location_has_fix"] = bool(has_fix)
         if lat is not None:
             patch["location_lat"] = lat
         if lng is not None:

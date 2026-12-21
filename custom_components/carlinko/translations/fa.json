@@ -94,6 +94,9 @@
       "regen_power": {
         "name": "توان بازیابی"
       },
+      "data_age": {
+        "name": "سن داده‌ها"
+      },
       "consumption": {
         "name": "مصرف"
       },

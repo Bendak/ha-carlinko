@@ -904,3 +904,95 @@ def test_charge_power_ignores_a_rate_when_inactive() -> None:
     resolver = EntityValueResolver(_DummyStore())
     state = {"charging": {"active": False, "state": 0, "rate_kw": 27.6}}
     assert resolver.resolve_value(_spec("charge_power"), state) == 0
+
+
+def test_data_age_counts_minutes_since_last_frame() -> None:
+    import time
+
+    spec = _spec("data_age")
+    resolver = EntityValueResolver(_DummyStore())
+    assert spec.platform == "sensor"
+    assert spec.resolve == "data_age"
+    assert spec.unit == "min"
+    assert spec.cloud_rest is True
+    assert get_entity_description(spec).entity_category == EntityCategory.DIAGNOSTIC
+    now = time.time()
+    value = resolver.resolve_value(spec, {"updated_ts": now - 600})
+    assert value == pytest.approx(10.0, abs=0.2)
+    # frame_ts (content changes) wins over updated_ts (every replayed frame)
+    value = resolver.resolve_value(spec, {"frame_ts": now - 600, "updated_ts": now})
+    assert value == pytest.approx(10.0, abs=0.2)
+    # clock skew / future timestamp never reads negative
+    assert resolver.resolve_value(spec, {"updated_ts": now + 600}) == 0.0
+    assert resolver.resolve_value(spec, {}) is None
+    assert resolver.resolve_value(spec, {"updated_ts": None}) is None
+    assert resolver.resolve_value(spec, {"frame_ts": None}) is None
+    assert resolver.resolve_value(spec, {"updated_ts": "garbage"}) is None
+    assert resolver.resolve_value(spec, {"updated_ts": True}) is None
+    assert resolver.resolve_value(spec, {"updated_ts": 0}) is None
+    assert resolver.resolve_value(spec, {"updated_ts": -10}) is None
+    assert resolver.resolve_value(spec, {"updated_ts": float("nan")}) is None
+    assert resolver.resolve_value(spec, {"updated_ts": float("inf")}) is None
+    assert resolver.resolve_value(spec, {"updated_ts": 10**400}) is None
+
+
+def test_replayed_identical_blob_is_not_a_fresh_report() -> None:
+    vs = VehicleState()
+    vs.update_metadata({"vehicle": {"model": "Jaecoo 7 PHEV"}})
+    blob = bytearray(73)
+    blob[28] = 82
+    blob[57] = 0
+    blob[56] = 0
+    blob[62:64] = (0x0114).to_bytes(2, "big")
+    hexstr = blob.hex()
+
+    first = vs.update_data(hexstr)
+    assert first["online"] is True
+    assert first["frame_ts"] == first["updated_ts"]
+
+    # the cloud says the car is offline; it replays the same cached frame
+    vs.data["online"] = False
+    frame_ts = vs.data["frame_ts"]
+    replayed = vs.update_data(hexstr)
+    assert replayed["online"] is False
+    assert replayed["frame_ts"] == frame_ts
+
+    # a frame whose content changed is the car talking again
+    blob[29] = 0x11
+    fresh = vs.update_data(blob.hex())
+    assert fresh["online"] is True
+    assert fresh["frame_ts"] == fresh["updated_ts"]
+
+
+def test_seeded_frame_marker_ignores_replay_after_restart() -> None:
+    vs = VehicleState()
+    vs.update_metadata({"vehicle": {"model": "Jaecoo 7 PHEV"}})
+    blob = bytearray(73)
+    blob[28] = 82
+    blob[57] = 0
+    blob[56] = 0
+    first = vs.update_data(blob.hex())
+    digest, frame_ts = vs.last_frame_hash, first["frame_ts"]
+    assert digest and frame_ts
+
+    restarted = VehicleState()
+    restarted.update_metadata({"vehicle": {"model": "Jaecoo 7 PHEV"}})
+    restarted.seed_frame(digest, frame_ts)
+    assert restarted.data["frame_ts"] == frame_ts
+    replay = restarted.update_data(blob.hex())
+    assert replay["online"] is False
+    assert replay["frame_ts"] == frame_ts
+
+    # a malformed frame that raises must not move the stored hash
+    with pytest.raises(ValueError):
+        restarted.update_data("zz")
+    assert restarted.last_frame_hash == digest
+    after = restarted.update_data(blob.hex())
+    assert after["online"] is False
+    assert after["frame_ts"] == frame_ts
+
+
+def test_online_sensor_is_cloud_rest() -> None:
+    online = _spec("online")
+    assert online.cloud_rest is True
+    assert online.data_path == "online"

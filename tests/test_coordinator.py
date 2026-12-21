@@ -651,3 +651,69 @@ async def test_device_lookup_falls_back_on_old_registry(hass: HomeAssistant) -> 
 
     assert legacy.lookups == [{(DOMAIN, "veh-1")}]
     assert calls == [("dev-legacy", {"remove_config_entry_id": entry.entry_id})]
+
+
+@pytest.mark.asyncio
+async def test_async_start_auth_error_in_online_poll(hass: HomeAssistant) -> None:
+    entry = _entry()
+    entry.add_to_hass(hass)
+    store = _store(hass, entry)
+    store.data = {}
+    coordinator = CarlinkoCoordinator(hass, entry, store, MagicMock())
+
+    with (
+        patch.object(coordinator.api, "sync_server_time", new_callable=AsyncMock),
+        patch.object(
+            coordinator.api, "login", new_callable=AsyncMock, return_value="tok"
+        ),
+        patch.object(
+            coordinator.api,
+            "async_list_vehicles",
+            new_callable=AsyncMock,
+            return_value=_VEHICLES,
+        ),
+        patch.object(coordinator, "_start_ws"),
+        patch.object(coordinator, "_async_wait_for_stream", new_callable=AsyncMock),
+        patch.object(
+            coordinator.api,
+            "device_locate",
+            new_callable=AsyncMock,
+            return_value={"code": "50052", "msg": "fail", "data": None},
+        ),
+        patch.object(
+            coordinator.api,
+            "get_higher_firmware",
+            new_callable=AsyncMock,
+            return_value=None,
+        ),
+        patch.object(
+            coordinator.api,
+            "get_notice_unread_count",
+            new_callable=AsyncMock,
+            return_value={},
+        ),
+        patch.object(
+            coordinator.api,
+            "get_notices",
+            new_callable=AsyncMock,
+            return_value={"total": 0, "data": []},
+        ),
+        patch.object(
+            coordinator.api,
+            "get_maintain_page",
+            new_callable=AsyncMock,
+            return_value={"total": 0, "data": []},
+        ),
+        patch.object(
+            coordinator.api,
+            "is_online",
+            new_callable=AsyncMock,
+            side_effect=AuthError("dead"),
+        ),
+        patch.object(
+            coordinator, "_async_handle_auth_failure", new_callable=AsyncMock
+        ) as handle,
+    ):
+        with pytest.raises(ConfigEntryAuthFailed):
+            await coordinator.async_start()
+    handle.assert_awaited()

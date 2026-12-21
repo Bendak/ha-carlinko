@@ -94,6 +94,9 @@
       "regen_power": {
         "name": "قدرة الاسترجاع"
       },
+      "data_age": {
+        "name": "عمر البيانات"
+      },
       "consumption": {
         "name": "الاستهلاك"
       },

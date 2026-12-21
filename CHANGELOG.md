@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.22] - 2026-12-21
+
+### Added
+
+- `data_age` diagnostic sensor (min): minutes since the car last sent a status frame whose content changed, so a silent T-Box reads as stale data instead of a frozen last value
+
+### Fixed
+
+- The `Online` binary sensor now follows `GET /user/vehicle/isOnline/{id}` — the same answer behind the official app's "device network" error: it goes off when the cloud says the T-Box is offline instead of staying on from the last frame. It is polled at startup too (not only every 15 min), the entity no longer goes unavailable while stale, and a status frame whose content changed is what turns it back on: the cloud replays its cached blob on every `action:6`/REST call, so an identical replay no longer counts as the car talking (nor resets `data_age`)
+- Location is no longer taken from junk coordinates: a T-Box without a GPS fix answers `/maps/deviceLocate` with `0000` and out-of-range values (e.g. lat 104.33, lng 217.26). Anything outside ±90/±180 or 0,0 is discarded, stored junk coordinates are purged and the map entity is only created once a valid fix has been received — a T-Box that never reports a real position no longer gets a fake `device_tracker` writing a point per minute to the recorder
+
 ## [0.1.21] - 2026-12-19
 
 ### Added

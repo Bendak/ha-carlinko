@@ -37,6 +37,8 @@ MAINTAIN_POLL_INTERVAL_S = 43200
 FIRMWARE_POLL_INTERVAL_S = 86400
 # REST /user/vehicle/state when WS is disconnected (WS remains primary).
 REST_STATE_POLL_INTERVAL_S = 60
+# How often the last-frame hash may be written to the store (throttle).
+FRAME_MARKER_PERSIST_S = 600
 # Cloud: vehicle control / locate function unavailable.
 LOCATION_UNSUPPORTED_CODES = frozenset({"50049"})
 # Notice page types that are operational (not CMS/marketing).
@@ -94,6 +96,7 @@ CONTROL_REFUSED_CODES = frozenset({"50006"})
 # Meta keys preserved across /user/vehicle fleet sync.
 LOCATION_META_KEYS = (
     "location_supported",
+    "location_has_fix",
     "location_lat",
     "location_lng",
     "location_address",
@@ -118,8 +121,12 @@ REST_META_KEYS = (
 )
 # Per-vehicle control encoding preference preserved across fleet sync.
 CONTROL_META_KEYS = ("control_plain",)
+# Last-frame marker (hash + change time) so a restart knows a cached replay.
+FRAME_META_KEYS = ("frame_hash", "frame_ts", "frame_marker_ts")
 # Union used by store.set_vehicles when merging prior meta.
-PRESERVED_VEHICLE_META_KEYS = LOCATION_META_KEYS + REST_META_KEYS + CONTROL_META_KEYS
+PRESERVED_VEHICLE_META_KEYS = (
+    LOCATION_META_KEYS + REST_META_KEYS + CONTROL_META_KEYS + FRAME_META_KEYS
+)
 DEFAULT_PORT = 8088
 
 # Static device/app fields for POST /user/login (account/password/dateTime filled at call time).
@@ -404,6 +411,7 @@ EMPTY_VEHICLE_STATE = {
     "speed_calculated": None,
     "updated": None,
     "updated_ts": None,
+    "frame_ts": None,
     "online": False,
     "age_min": None,
     "ac_on": False,

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import time
 from typing import Any, Callable, Protocol, runtime_checkable
 
 from ..common.consts import CHARGE_STATE, HV_STATE
@@ -56,6 +58,7 @@ class EntityValueResolver:
         self._resolvers: dict[str, DerivedResolver] = {
             "charge_power": self._charge_power,
             "regen_power": self._regen_power,
+            "data_age": self._data_age,
             "charge_state": self._charge_state,
             "hv_state": self._hv_state,
             "energy_left": self._energy_left,
@@ -118,6 +121,28 @@ class EntityValueResolver:
         if type(cmode) is not int or cmode != 0:  # connector live / unknown
             return None
         return state.get("charge_power_calculated")
+
+    @staticmethod
+    def _data_age(_spec: EntitySpec, state: dict) -> Any:
+        """Minutes since the car last reported a changed frame.
+
+        ``updated_ts`` moves on every receive (the cloud replays its cached
+        frame to each ``action:6``), so the freshness marker is ``frame_ts``,
+        which only advances when the blob content changes. Older state without
+        it falls back to ``updated_ts``.
+        """
+        ts = state.get("frame_ts")
+        if ts is None:
+            ts = state.get("updated_ts")
+        if ts is None or isinstance(ts, bool):
+            return None
+        try:
+            value = float(ts)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not math.isfinite(value) or value <= 0:
+            return None
+        return round(max(0.0, (time.time() - value) / 60.0), 1)
 
     @staticmethod
     def _charge_state(_spec: EntitySpec, state: dict) -> Any:

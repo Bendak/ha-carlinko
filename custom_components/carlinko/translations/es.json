@@ -94,6 +94,9 @@
       "regen_power": {
         "name": "Potencia de regeneración"
       },
+      "data_age": {
+        "name": "Tiempo sin datos"
+      },
       "consumption": {
         "name": "Consumo"
       },

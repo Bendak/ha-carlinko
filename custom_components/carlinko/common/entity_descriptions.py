@@ -69,6 +69,7 @@ _DIAGNOSTIC_KEYS = frozenset(
         "tyre_rr_temp",
         "charge_power",
         "regen_power",
+        "data_age",
         "consumption",
         "charge_remaining",
         "charge_mode",

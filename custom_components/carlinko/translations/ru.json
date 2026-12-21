@@ -94,6 +94,9 @@
       "regen_power": {
         "name": "Мощность рекуперации"
       },
+      "data_age": {
+        "name": "Возраст данных"
+      },
       "consumption": {
         "name": "Расход"
       },

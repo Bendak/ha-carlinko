@@ -40,6 +40,7 @@ from ..common.consts import (
     DOMAIN,
     EVENT_NOTICE,
     FIRMWARE_POLL_INTERVAL_S,
+    FRAME_MARKER_PERSIST_S,
     FIRMWARE_VERSION_FALLBACK,
     LOCATION_POLL_INTERVAL_S,
     MAINTAIN_POLL_INTERVAL_S,
@@ -61,6 +62,7 @@ from ..common.helpers import (
     overlay_rear_seat_caps,
     partial_id,
     require_region_from_entry_data,
+    valid_coordinates,
 )
 from ..managers.api_client import ApiClient, meta_from_api_row, vehicle_id_of
 from ..managers.ws_client import WsClient
@@ -158,7 +160,15 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception:
             caps = {}
         meta = self.store.get_vehicle_meta(vehicle_id)
-        if meta.get("location_supported") is True:
+        # A T-Box that answers deviceLocate with junk coordinates (no GNSS)
+        # gets no map entity: the capability needs a stored valid fix. A store
+        # from before location_has_fix existed is judged by its coordinates.
+        has_fix = meta.get("location_has_fix")
+        if has_fix is None:
+            has_fix = valid_coordinates(
+                meta.get("location_lat"), meta.get("location_lng")
+            )
+        if meta.get("location_supported") is True and has_fix is True:
             caps["location"] = True
         heat_mode = self.entry.options.get(CONF_REAR_HEAT, REAR_SEAT_AUTO)
         vent_mode = self.entry.options.get(CONF_REAR_VENT, REAR_SEAT_AUTO)
@@ -238,30 +248,52 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         lat: float | None = None,
         lng: float | None = None,
         address: str | None = None,
+        clear: bool = False,
     ) -> None:
         """Write location into VehicleState + refresh meta from store."""
         rt = self._vehicles.get(str(vehicle_id))
         if rt is None:
             return
         rt.meta = self.store.get_vehicle_meta(vehicle_id)
-        loc = dict(rt.vehicle_state.data.get("location") or {})
+        # clear: drop whatever fix the runtime held (junk coordinates)
+        loc = {} if clear else dict(rt.vehicle_state.data.get("location") or {})
         if lat is not None:
             loc["lat"] = lat
         if lng is not None:
             loc["lng"] = lng
         if address is not None:
             loc["address"] = address
-        # Seed from persisted meta when runtime has no coords yet.
-        if loc.get("lat") is None and rt.meta.get("location_lat") is not None:
+        # Seed from persisted meta when runtime has no coords yet — only a
+        # valid pair, so junk stored by older versions never comes back, and
+        # never on clear (that is the caller asking for an empty location).
+        if (
+            not clear
+            and loc.get("lat") is None
+            and valid_coordinates(
+                rt.meta.get("location_lat"), rt.meta.get("location_lng")
+            )
+        ):
             loc["lat"] = rt.meta.get("location_lat")
-        if loc.get("lng") is None and rt.meta.get("location_lng") is not None:
             loc["lng"] = rt.meta.get("location_lng")
-        if loc.get("address") is None and rt.meta.get("location_address"):
+        if (
+            not clear
+            and loc.get("lat") is not None
+            and loc.get("address") is None
+            and rt.meta.get("location_address")
+        ):
             loc["address"] = rt.meta.get("location_address")
         rt.vehicle_state.data["location"] = loc
 
     def _seed_location_from_meta(self, vehicle_id: str) -> None:
         self._apply_location_to_runtime(vehicle_id)
+
+    def _seed_frame_marker(self, vehicle_id: str) -> None:
+        """Restore the last-frame hash/time so a cached replay is not fresh."""
+        rt = self._vehicles.get(str(vehicle_id))
+        if rt is None:
+            return
+        meta = rt.meta or self.store.get_vehicle_meta(vehicle_id)
+        rt.vehicle_state.seed_frame(meta.get("frame_hash"), meta.get("frame_ts"))
 
     @staticmethod
     def _empty_rest_slices() -> dict[str, Any]:
@@ -345,31 +377,60 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data = result.get("data") if isinstance(result.get("data"), dict) else {}
         lat = lng = address = None
         updated = None
+        fixed = False
+        junk = False
         if supported and code in (OK_CODE, "0") and data:
-            try:
-                lat = float(data["lat"]) if data.get("lat") is not None else None
-                lng = float(data["lng"]) if data.get("lng") is not None else None
-            except (TypeError, ValueError):
-                lat = lng = None
+            raw_lat = data.get("lat")
+            raw_lng = data.get("lng")
+            if valid_coordinates(raw_lat, raw_lng):
+                lat = float(raw_lat)
+                lng = float(raw_lng)
+                fixed = True
+            elif raw_lat is not None or raw_lng is not None:
+                # A T-Box without a GPS fix answers 0000 with junk coordinates
+                # (e.g. 104.33 / 217.26): never store or plot them.
+                junk = True
+                _LOGGER.debug(
+                    f"deviceLocate junk fix ignored vehicle={partial_id(vehicle_id)}"
+                )
             address = data.get("address")
             if isinstance(address, str):
                 address = address.strip() or None
             else:
                 address = None
-            if lat is not None and lng is not None:
+            if fixed:
                 updated = time.time()
+        if junk:
+            if valid_coordinates(meta.get("location_lat"), meta.get("location_lng")):
+                # A real fix that is momentarily lost (garage, cold start)
+                # keeps the last known position instead of erasing it.
+                self._apply_location_to_runtime(vehicle_id)
+            else:
+                self.store.update_vehicle_meta(
+                    vehicle_id,
+                    location_lat=None,
+                    location_lng=None,
+                    location_address=None,
+                    location_updated=None,
+                )
+                self._apply_location_to_runtime(vehicle_id, clear=True)
         self.store.update_vehicle_location_meta(
             vehicle_id,
             supported=supported,
+            has_fix=True if fixed else None,
             lat=lat,
             lng=lng,
-            address=address,
+            address=address if fixed else None,
             updated=updated,
         )
-        self._apply_location_to_runtime(vehicle_id, lat=lat, lng=lng, address=address)
+        if not junk:
+            self._apply_location_to_runtime(
+                vehicle_id, lat=lat, lng=lng, address=address if fixed else None
+            )
+        rt.meta = self.store.get_vehicle_meta(vehicle_id)
         _LOGGER.info(
             f"location capability vehicle={partial_id(vehicle_id)} "
-            f"supported={supported} code={code}"
+            f"supported={supported} code={code} fix={fixed}"
         )
         self._maybe_notify_spec_changes(vehicle_id)
 
@@ -451,6 +512,13 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_domain=DOMAIN,
                 translation_key="auth_failed",
             ) from err
+        # The cloud's online verdict right away: without this a car that is
+        # already offline reads "online" until the first 15-minute poll.
+        if not await self._poll_online_and_locations(probe=False):
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN,
+                translation_key="auth_failed",
+            )
         try:
             await self._probe_all_firmware()
         except AuthError as err:
@@ -560,6 +628,7 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._vehicles[vid].device_sn = str(meta.get("device_sn") or "")
                 self._async_refresh_device(vid)
                 self._seed_location_from_meta(vid)
+                self._seed_frame_marker(vid)
                 self._seed_rest_slices_from_meta(vid)
             else:
                 rt = VehicleRuntime(
@@ -579,6 +648,7 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 self._vehicles[vid] = rt
                 self._seed_location_from_meta(vid)
+                self._seed_frame_marker(vid)
                 self._seed_rest_slices_from_meta(vid)
                 self._async_refresh_device(vid)
                 plate = meta.get("plate") or "—"
@@ -861,28 +931,77 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return
             except asyncio.TimeoutError:
                 pass
-            for vid, rt in list(self._vehicles.items()):
-                meta = self.store.get_vehicle_meta(vid)
-                if meta.get("location_supported") is not True:
-                    continue
-                try:
-                    online = await self.api.is_online(vid)
-                    if online is False:
-                        _LOGGER.debug(
-                            f"location poll deferred offline "
-                            f"vehicle={partial_id(vid)}"
-                        )
-                        continue
-                    await self._probe_location(vid)
-                except AuthError as err:
-                    await self._async_handle_auth_failure(err, source="location_poll")
-                    _LOGGER.error(
-                        "Location poll auth failed; reauthentication required"
-                    )
-                    return
-                except Exception:
-                    _LOGGER.exception(f"location poll failed vehicle={partial_id(vid)}")
+            if not await self._poll_online_and_locations():
+                return
             self._publish_data()
+
+    async def _poll_online_and_locations(self, *, probe: bool = True) -> bool:
+        """Ask the cloud whether each car is online, then probe its location.
+
+        ``probe=False`` only refreshes the online flag (startup). Returns False
+        when the session is dead (auth failure) so the caller stops the loop
+        instead of re-triggering reauth every cycle.
+        """
+        for vid in list(self._vehicles):
+            meta = self.store.get_vehicle_meta(vid)
+            online: bool | None = None
+            online_failed = False
+            try:
+                online = await self.api.is_online(vid)
+            except AuthError as err:
+                await self._async_handle_auth_failure(err, source="location_poll")
+                _LOGGER.error("Location poll auth failed; reauthentication required")
+                return False
+            except Exception:
+                online_failed = True
+                _LOGGER.exception(f"online poll failed vehicle={partial_id(vid)}")
+            effective = online
+            if effective is None and not online_failed:
+                # No verdict from the cloud: a car whose frames also stopped
+                # long ago is treated as offline instead of staying "on".
+                # frame_ts (content changes) beats last_update_ts, which moves
+                # on every replayed cached blob.
+                rt = self._vehicles.get(vid)
+                ts = 0.0
+                if rt is not None:
+                    ts = rt.vehicle_state.data.get("frame_ts")
+                    if ts is None:
+                        ts = rt.last_update_ts
+                if ts and (time.time() - ts) > self._availability_seconds():
+                    effective = False
+            self._apply_online(vid, effective)
+            if effective is False or online_failed:
+                _LOGGER.debug(
+                    f"location poll deferred offline vehicle={partial_id(vid)}"
+                )
+                continue
+            if not probe or meta.get("location_supported") is not True:
+                continue
+            try:
+                await self._probe_location(vid)
+            except AuthError as err:
+                await self._async_handle_auth_failure(err, source="location_poll")
+                _LOGGER.error("Location poll auth failed; reauthentication required")
+                return False
+            except Exception:
+                _LOGGER.exception(f"location poll failed vehicle={partial_id(vid)}")
+        return True
+
+    def _apply_online(self, vehicle_id: str, online: bool | None) -> None:
+        """Store the cloud isOnline answer on the runtime state (None keeps).
+
+        A status frame arriving also proves the car is online (update_data
+        sets ``online`` True); this keeps the flag honest the other way round:
+        once the cloud says the T-Box is offline, the binary sensor goes off.
+        """
+        if online is None:
+            return
+        rt = self._vehicles.get(str(vehicle_id))
+        if rt is None:
+            return
+        data = rt.vehicle_state.data
+        if data.get("online") is not online:
+            data["online"] = online
 
     @staticmethod
     def _operational_unread(center: dict[str, Any]) -> int:
@@ -1200,9 +1319,31 @@ class CarlinkoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if rt is None:
             return
         rt.last_update_ts = float(state.get("updated_ts") or time.time())
+        self._remember_frame_marker(vehicle_id, rt)
         self._publish_data()
         self._log_availability_transition(vehicle_id)
         self._maybe_notify_spec_changes(vehicle_id)
+
+    def _remember_frame_marker(self, vehicle_id: str, rt: VehicleRuntime) -> None:
+        """Persist the last frame hash (throttled) so a restart after the cloud
+        replays its cached blob still knows the car has not reported since."""
+        digest = rt.vehicle_state.last_frame_hash
+        frame_ts = rt.vehicle_state.data.get("frame_ts")
+        if not digest or frame_ts is None:
+            return
+        meta = rt.meta or {}
+        if meta.get("frame_hash") == digest:
+            return
+        now = time.time()
+        last_written = float(meta.get("frame_marker_ts") or 0.0)
+        if now - last_written < FRAME_MARKER_PERSIST_S:
+            return
+        rt.meta = self.store.update_vehicle_meta(
+            vehicle_id,
+            frame_hash=digest,
+            frame_ts=float(frame_ts),
+            frame_marker_ts=now,
+        )
 
     def _maybe_notify_spec_changes(self, vehicle_id: str) -> None:
         rt = self._vehicles.get(vehicle_id)

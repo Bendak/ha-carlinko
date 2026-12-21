@@ -174,6 +174,9 @@
       "regen_power": {
         "name": "Regen power"
       },
+      "data_age": {
+        "name": "Data age"
+      },
       "consumption": {
         "name": "Consumption"
       },

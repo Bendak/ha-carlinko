@@ -94,6 +94,9 @@
       "regen_power": {
         "name": "Рекуперация қуаты"
       },
+      "data_age": {
+        "name": "Деректер жасы"
+      },
       "consumption": {
         "name": "Тұтыну"
       },

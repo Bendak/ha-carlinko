@@ -116,6 +116,9 @@
       "regen_power": {
         "name": "הספק רגנרציה"
       },
+      "data_age": {
+        "name": "גיל הנתונים"
+      },
       "consumption": {
         "name": "צריכת חשמל"
       },
