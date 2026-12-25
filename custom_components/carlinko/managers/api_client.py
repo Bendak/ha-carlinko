@@ -50,9 +50,11 @@ from ..common.helpers import (
     seat_max,
 )
 from ..models.control_reply import (
+    AUTH_TIME_OPCODE,
     ControlReply,
     control_error_reply,
     is_actuation_opcode,
+    parse_auth_time_reply,
     parse_control_reply,
 )
 from ..models.exceptions import AuthError
@@ -623,10 +625,12 @@ class ApiClient:
         if not rows and code == OK_CODE:
             _LOGGER.warning("/user/vehicle returned no vehicles")
 
-        self._index_vehicles(rows)
-
-        if rows:
-            _LOGGER.info(f"vehicle list refreshed count={len(rows)}")
+        # Only an OK answer may replace the cached rows/caps: a transient
+        # cloud error must not wipe the vehicles we already know.
+        if code == OK_CODE:
+            self._index_vehicles(rows)
+            if rows:
+                _LOGGER.info(f"vehicle list refreshed count={len(rows)}")
 
         return list(self._veh_list)
 
@@ -789,6 +793,102 @@ class ApiClient:
         payloads["encrypted"] = ciphertext
         return modes, payloads, vin, uid, None
 
+    @staticmethod
+    def _auth_time_seconds_left(row: Any, now: datetime | None = None) -> int | None:
+        """Seconds left in a shared account's window (``endTime``, UTC).
+
+        ``now`` is only passed by tests; a naive value is read as UTC.
+        """
+        if not isinstance(row, dict):
+            return None
+        raw = str(row.get("endTime") or "").strip()
+        if not raw:
+            return None
+        try:
+            end = datetime.strptime(raw, "%Y-%m-%d %H:%M:%S").replace(
+                tzinfo=timezone.utc
+            )
+        except ValueError:
+            return None
+        current = now if isinstance(now, datetime) else datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        left = int((end - current).total_seconds())
+        if left <= 0 or left > 0xFFFFFFFF:
+            return None
+        return left
+
+    async def _resend_after_auth_time(
+        self,
+        vid: str,
+        dsn: str,
+        vin: str,
+        uid: str,
+        payload_data: str,
+        timeout: int,
+        post_timeout: aiohttp.ClientTimeout,
+        refused: ControlReply,
+    ) -> ControlReply:
+        """Answer a 0x44 with the 7801 authorisation-time handshake, then resend.
+
+        A shared (non-owner) account gets ``0x44`` on every 74xx until the app
+        has told the T-Box how long its window still runs; 0x44 is a full
+        verdict where nothing was actuated, so the single resend cannot double
+        a command. Owner accounts, a missing/expired endTime or a refused
+        handshake leave the original 0x44 as is.
+        """
+        if not vin or not uid:
+            return refused
+        row = self.get_vehicle(vid)
+        if not row or (
+            row.get("owner") is False and self._auth_time_seconds_left(row) is None
+        ):
+            # No row yet, or a cached shared-account row whose window looks
+            # expired: ask the cloud once (the owner may have extended it).
+            try:
+                row = await self.refresh_vehicle_cache(force=True, vehicle_id=vid)
+            except AuthError:
+                raise
+            except Exception:
+                _LOGGER.debug(
+                    "7801 handshake: vehicle row refresh failed", exc_info=True
+                )
+                return refused
+        if row.get("owner") is not False:
+            return refused
+        seconds_left = self._auth_time_seconds_left(row)
+        if seconds_left is None:
+            return refused
+        try:
+            frame = build_control_payload(
+                AUTH_TIME_OPCODE,
+                vin,
+                uid,
+                extra=b"\x00" + seconds_left.to_bytes(4, "big"),
+            )
+        except Exception:
+            _LOGGER.warning("7801 authorisation-time payload failed", exc_info=True)
+            return refused
+
+        _LOGGER.warning(
+            f"remoteControl opcode={refused.opcode} vehicle={partial_id(vid)} "
+            f"mode={refused.mode} permission denied; sending the 7801 "
+            f"authorisation time and retrying once"
+        )
+        raw = await self._post_remote_control(vid, dsn, frame, timeout, post_timeout)
+        if not parse_auth_time_reply(raw):
+            _LOGGER.warning(
+                f"7801 authorisation time refused vehicle={partial_id(vid)}"
+            )
+            return refused
+
+        raw = await self._post_remote_control(
+            vid, dsn, payload_data, timeout, post_timeout
+        )
+        return parse_control_reply(
+            refused.opcode, raw, mode=f"{refused.mode}-7801-retry"
+        )
+
     async def send_control(
         self,
         opcode,
@@ -846,8 +946,16 @@ class ApiClient:
         ):
             self.store.set_prefers_plain_control(vid, active_mode == "plain")
 
-        # 3. On permission_denied, re-login once and resend the same mode (never fallback).
+        # 3a. On permission_denied, answer with the 7801 authorisation time
+        # (shared accounts) and resend the same payload once.
         if reply.permission_denied:
+            reply = await self._resend_after_auth_time(
+                vid, dsn, vin, uid, payloads[active_mode], timeout, post_timeout, reply
+            )
+
+        # 3b. Still refused (owner account, expired window or old session):
+        # re-login once and resend the same mode (never fallback).
+        if reply.permission_denied and not reply.relogin_retried:
             _LOGGER.warning(
                 f"remoteControl opcode={normalized} vehicle={partial_id(vid)} "
                 f"mode={reply.mode} permission denied; refreshing session and retrying once"

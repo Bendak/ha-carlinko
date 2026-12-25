@@ -22,6 +22,7 @@ from ..common.consts import OK_CODE
 
 ACTUATION_PREFIX = "74"
 ACTUATION_OPCODE_LEN = 6
+AUTH_TIME_OPCODE = "7801"
 FRAME_REJECT_LEN = 4
 RESULT_ACCEPTED = "00"
 RESULT_PERMISSION_DENIED = "44"
@@ -142,6 +143,25 @@ def _parse_verdict_reply(
         relogin_retried=relogin_retried,
         reason=reason or f"Car refused (code 0x{res})",
     )
+
+
+def parse_auth_time_reply(response: dict[str, Any] | None) -> bool:
+    """True when the T-Box accepted a 7801 authorisation-time handshake.
+
+    A shared (non-owner) account gets ``0x44`` on every 74xx until the app
+    tells the T-Box how long its authorisation window still runs: ``7801`` is
+    encrypted like a 74xx frame and the T-Box answers ``<deviceSn>__780100``.
+    """
+    body = response if isinstance(response, dict) else {}
+    raw_code = body.get("code")
+    code = "" if raw_code is None else str(raw_code).strip()
+    if code not in (OK_CODE, "0"):
+        return False
+    data = body.get("data")
+    if not isinstance(data, str):
+        return False
+    tail = data.split(REPLY_SEPARATOR)[-1].strip().upper()
+    return tail == f"{AUTH_TIME_OPCODE}{RESULT_ACCEPTED}"
 
 
 def parse_control_reply(

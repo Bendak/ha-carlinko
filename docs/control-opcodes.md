@@ -44,6 +44,34 @@ Even when the cloud returns `code == "0000"`, the T-Box verdict is returned in `
 <deviceSn>__74<RESULT>         # bare 2-byte frame/encoding rejection (e.g. __7404 when plaintext/encrypted mode mismatches firmware)
 ```
 
+### `7801` — the authorisation-time handshake (0x44 on a shared account)
+
+An account the owner shared the car with (CarLinko sub-permission, `owner: false` with
+`beginTime` / `endTime` on `/user/vehicle`, "YYYY-MM-DD HH:MM:SS" UTC) gets `0x44` ("No
+operation permission") on every `74xx` command until the app has told the T-Box how long
+that window still runs. Captured from the real app (1.14.10, 2026-12-22) and confirmed
+live on a Jaecoo 7 PHEV (2026-12-25):
+
+```
+A/C on   741001…  → 74100144     refused, nothing actuated
+7801…             → 780100       time accepted
+A/C on   741001…  → 74100100     done (the same command, sent again)
+```
+
+`7801` is built and encrypted exactly like a `74xx` frame (AES-128-ECB, key
+`A0F47CB6677BE6A3` + 8 random bytes, `66` + random + ciphertext). Its plaintext is
+
+```
+7801 | VIN (17 ASCII) | userId (ASCII) | 00 | seconds left (4 bytes, big-endian)
+```
+
+zero-padded to a 16-byte multiple. Seconds left = `endTime` − now (UTC). On `0x44`,
+`ApiClient.send_control` sends `7801` first and, on `780100`, resends the refused command
+once (0x44 is a full verdict with nothing actuated, so the resend cannot double it). If the
+handshake is refused, the account is the owner or `endTime` is unusable, the `0x44` stands
+and the existing re-login-and-retry path runs. After one accepted handshake the T-Box
+keeps answering the next commands with `00` directly (seen live on the next command).
+
 ## Jump-table index → action → opcode
 
 | Index | Action                              | Opcode                        | Confidence                              |

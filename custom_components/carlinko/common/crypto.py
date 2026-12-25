@@ -156,10 +156,14 @@ def build_control_payload(
     vin: str,
     user_id: str,
     rand: bytes | None = None,
+    extra: bytes = b"",
 ) -> str:
     """Build the AES-128-ECB wire payload for a remote-control command.
 
-    Raises ValueError on empty or invalid inputs.
+    ``extra`` is whatever the app appends after VIN + userId before the
+    zero-padding: nothing for a 74xx actuation, ``00`` + a 4-byte big-endian
+    seconds count for the 7801 authorisation-time handshake sent by a shared
+    (non-owner) account. Raises ValueError on empty or invalid inputs.
     """
     op_str = str(opcode or "").strip()
     vin_str = str(vin or "").strip()
@@ -189,7 +193,11 @@ def build_control_payload(
     else:
         nonce = os.urandom(_NONCE_LEN)
 
-    frame = op_bytes + vin_bytes + uid_bytes
+    if not isinstance(extra, (bytes, bytearray)):
+        raise ValueError("extra must be bytes")
+    extra_bytes = bytes(extra)
+
+    frame = op_bytes + vin_bytes + uid_bytes + extra_bytes
     pad = (-len(frame)) % 16
     frame += b"\x00" * pad
 

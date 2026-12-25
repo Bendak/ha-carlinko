@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.23] - 2026-12-25
+
+### Fixed
+
+- Remote-control commands no longer fail with `0x44 No operation permission` on a shared (non-owner) CarLinko account. Such an account has an authorisation window (`beginTime`/`endTime` on `/user/vehicle`) and the T-Box refuses every `74xx` command until the app tells it how long that window still runs: a `7801` frame carrying `00` + the seconds left in `endTime` (UTC, 4 bytes big-endian), encrypted exactly like a `74xx` frame. On `0x44` the integration now sends that `7801` handshake, and on its `<deviceSn>__780100` ack resends the refused command once (behaviour captured from the official app 1.14.10); a refused handshake, an owner account or a missing/expired `endTime` leave the original `0x44`, which then still goes through the existing re-login-and-retry path
+
 ## [0.1.22] - 2026-12-21
 
 ### Added
